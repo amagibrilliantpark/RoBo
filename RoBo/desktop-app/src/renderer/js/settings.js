@@ -91,7 +91,23 @@ window.Settings = {
           document.querySelectorAll('.settings-right-content').forEach(c => c.classList.add('hidden'));
           targetContent.classList.remove('hidden');
           title.classList.add('active');
-          if (targetId === 'providersCard') this.renderProvidersSettings();
+          if (targetId === 'providersCard') {
+            this.renderProvidersSettings();
+            // Background refetch — tab otherwise renders the cached list,
+            // stale after add/remove/restart (no provider SSE event exists).
+            // Custom model sync rides along when globally stale (silent).
+            try {
+              if (window.Providers && window.Providers.loadProviders) {
+                window.Providers.loadProviders().then(() => {
+                  try {
+                    const prov = document.getElementById('providersContent');
+                    if (prov && !prov.classList.contains('hidden')) this.renderProvidersSettings();
+                  } catch {}
+                }).catch(() => {});
+              }
+              if (window.Providers.maybeProviderSync) window.Providers.maybeProviderSync('settings');
+            } catch {}
+          }
         }
       });
     });
@@ -129,8 +145,10 @@ window.Settings = {
     const isDefault = (id) => id === 'opencode';
     const shown = all.filter((p) => isDefault(p.id) || connectedIds.includes(p.id));
 
-    const metaOf = (id) =>
-      window.ProviderModal ? window.ProviderModal.getProviderMeta(id) : { name: id, color: 'var(--accent-color)' };
+    const metaOf = (p) =>
+      window.ProviderModal && window.ProviderModal.displayMeta
+        ? window.ProviderModal.displayMeta(p)
+        : (window.ProviderModal ? window.ProviderModal.getProviderMeta(p.id) : { name: p.id, color: 'var(--accent-color)' });
 
     function escapeHtml(s) {
       return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
@@ -140,7 +158,7 @@ window.Settings = {
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/></svg>';
 
     const rowFor = (p) => {
-      const meta = metaOf(p.id);
+      const meta = metaOf(p);
       const rawName = meta.name || p.id;
       const safeName = escapeHtml(rawName);
       const initial = safeName.charAt(0).toUpperCase();
@@ -149,6 +167,8 @@ window.Settings = {
       const isHidden = window.App.isProviderHidden ? window.App.isProviderHidden(p.id) : false;
       const isVisible = !isHidden;
       const encodedId = escapeHtml(p.id);
+      const modelCount = (p.models && typeof p.models === 'object') ? Object.keys(p.models).length : 0;
+      const countTxt = modelCount ? ' · ' + modelCount + (modelCount === 1 ? ' model' : ' models') : '';
       const actions = def
         ? '<span class="prov-toggle prov-toggle-locked" data-provider="' + encodedId + '" data-enabled="true" title="Always enabled (built-in)"></span>'
         : '<span class="prov-icon-btn prov-btn-remove" data-provider="' + encodedId + '" title="Remove">' + removeSvg + '</span>' +
@@ -157,8 +177,9 @@ window.Settings = {
         '<tr class="' + (def ? 'prov-row-default' : 'prov-row-custom') + '">' +
           '<td>' +
             '<div class="prov-model-cell">' +
-              '<span class="prov-icon" style="background:' + escapeHtml(color) + '">' + escapeHtml(initial) + '</span>' +
-              '<span>' + safeName + '</span>' +
+              '<span class="prov-icon" data-prov-icon="' + encodedId + '" style="background:' + escapeHtml(color) + '">' + escapeHtml(initial) + '</span>' +
+              '<div class="prov-text"><span>' + safeName + '</span>' +
+              '<span class="prov-sub"><span data-prov-host="' + encodedId + '"></span>' + escapeHtml(countTxt) + '</span></div>' +
             '</div>' +
           '</td>' +
           '<td><div class="prov-actions-cell">' + actions + '</div></td>' +
@@ -196,6 +217,41 @@ window.Settings = {
       defaultGroup +
       customGroup;
 
+    // Swap letter placeholders for Lobe CDN logos (fallback stays on error)
+    const byId = {};
+    try {
+      shown.forEach(function (p) { if (p && p.id) byId[p.id] = p; });
+    } catch {}
+    try {
+      if (window.ProviderModal && window.ProviderModal.createProviderLogo) {
+        content.querySelectorAll('[data-prov-icon]').forEach(function (el) {
+          const pid = el.getAttribute('data-prov-icon');
+          if (!pid) return;
+          const meta = metaOf(byId[pid] || pid);
+          const logo = window.ProviderModal.createProviderLogo(pid, meta, 'prov-icon');
+          el.replaceWith(logo);
+        });
+      }
+    } catch (e) { console.warn('[Providers] logo swap failed', e); }
+
+    // Fill endpoint hosts in background (config read is async, render is sync).
+    try {
+      if (window.electronAPI && window.electronAPI.config && window.electronAPI.config.get) {
+        window.electronAPI.config.get().then(function (cfg) {
+          try {
+            const map = (cfg && cfg.provider) || {};
+            content.querySelectorAll('[data-prov-host]').forEach(function (el) {
+              const pent = map[el.getAttribute('data-prov-host')];
+              const bu = pent && pent.options && pent.options.baseURL;
+              if (!bu) return;
+              try { el.textContent = new URL(bu).host; }
+              catch { el.textContent = bu; }
+            });
+          } catch {}
+        }).catch(function () {});
+      }
+    } catch {}
+
     const addBtn = content.querySelector('#provAddBtn');
     if (addBtn) {
       addBtn.addEventListener('click', function (e) {
@@ -209,13 +265,9 @@ window.Settings = {
         e.stopPropagation();
         const providerId = btn.dataset.provider;
         if (!providerId) return;
-        const meta = metaOf(providerId);
-        const providerName = meta.name || providerId;
 
-        this.showConfirmModal(
-          'Remove Provider',
-          `Are you sure you want to remove "${providerName}"? This will delete its config and API key and cannot be undone.`,
-          async () => {
+        // Direct delete, no confirm modal.
+        (async () => {
             const id = providerId;
             let authOk = false;
             let configOk = false;
@@ -230,10 +282,12 @@ window.Settings = {
             }
 
             try {
-              const patch = { provider: {} };
-              patch.provider[id] = null;
-              await window.electronAPI.config.set(patch);
-              configOk = true;
+              if (window.electronAPI && window.electronAPI.config && window.electronAPI.config.saveProvider) {
+                await window.electronAPI.config.saveProvider(id, null);
+                configOk = true;
+              } else {
+                configErr = new Error('config API missing');
+              }
             } catch (err) {
               configErr = err;
               console.warn('[Providers] delete config failed for', id, err);
@@ -269,7 +323,15 @@ window.Settings = {
                   if (fallback && window.ProviderModal) {
                     const m = window.ProviderModal.getProviderMeta('opencode');
                     const sel = document.getElementById('modelSelector');
-                    if (sel) sel.innerHTML = '<span class="selector-logo" style="background:'+(m.color||'#666')+'">O</span><span class="selector-label">No models</span>';
+                    if (sel) {
+                      sel.innerHTML = '';
+                      if (window.ProviderModal.createProviderLogo) sel.appendChild(window.ProviderModal.createProviderLogo('opencode', m, 'selector-logo'));
+                      else sel.innerHTML = '<span class="selector-logo" style="background:'+(m.color||'#666')+'">O</span>';
+                      const lbl = document.createElement('span');
+                      lbl.className = 'selector-label';
+                      lbl.textContent = 'No models';
+                      sel.appendChild(lbl);
+                    }
                   }
                 }
               }
@@ -282,8 +344,7 @@ window.Settings = {
             if (!authOk && authErr) {
               console.warn('Auth delete warning for', id, authErr.message);
             }
-          }
-        );
+        })();
       });
     });
 

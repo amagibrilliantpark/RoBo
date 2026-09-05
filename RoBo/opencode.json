@@ -1,11 +1,10 @@
 {
   "$schema": "https://opencode.ai/config.json",
-
   "instructions": [
     "Your identity, the RoBo and SyncRo explanation, and your rules are defined in AGENTS.md. Follow it precisely."
   ],
-
   "permission": {
     "*": "allow"
-  }
+  },
+  "provider": {}
 }

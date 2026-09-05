@@ -37,6 +37,8 @@
       baseUrl: document.getElementById('paBaseUrl'),
       apiKey: document.getElementById('paApiKey'),
       eye: document.getElementById('paEye'),
+      modelId: document.getElementById('paModelId'),
+      modelIdErr: document.getElementById('paModelIdError'),
       baseUrlErr: document.getElementById('paBaseUrlError'),
       apiKeyErr: document.getElementById('paApiKeyError'),
       generalErr: document.getElementById('paGeneralError'),
@@ -44,8 +46,10 @@
     };
   }
 
-  function show(el) { if (el) el.classList.remove('hidden'); }
-  function hide(el) { if (el) el.classList.add('hidden'); }
+  // NOTE: paStatus/paGeneralError carry inline display:none from HTML, so
+  // class-only toggles never show them — always sync inline style too.
+  function show(el) { if (el) { el.classList.remove('hidden'); el.style.display = ''; } }
+  function hide(el) { if (el) { el.classList.add('hidden'); el.style.display = 'none'; } }
 
   function setError(inputEl, errEl, msg) {
     if (!inputEl || !errEl) return;
@@ -229,10 +233,11 @@
 
   async function handleSubmit() {
     if (isSubmitting) return; // A2 guard
-    const { name, baseUrl, apiKey, type } = els();
+    const { name, baseUrl, apiKey, type, modelId } = els();
     setStatus('', null);
     setError(baseUrl, document.getElementById('paBaseUrlError'), '');
     setError(apiKey, document.getElementById('paApiKeyError'), '');
+    setError(modelId, document.getElementById('paModelIdError'), '');
     const generalErr = document.getElementById('paGeneralError');
     hide(generalErr);
 
@@ -250,49 +255,99 @@
     }
     rawUrl = normalizeBaseUrl(rawUrl);
 
-    const displayName = rawName || deriveNameFromUrl(rawUrl);
-    const id = generateProviderId(displayName, rawUrl);
+    const displayNameInput = rawName || deriveNameFromUrl(rawUrl);
 
     setLoading(true);
     setStatus('Saving provider…', '');
 
+    // Safety net: every await below is 30s-bounded server-side, but the
+    // spinner must never stick forever no matter what hangs.
+    const watchdog = setTimeout(function () {
+      if (isSubmitting) {
+        setLoading(false);
+        const g = document.getElementById('paGeneralError');
+        if (g) { g.textContent = 'Timed out waiting for OpenCode. Please try again.'; show(g); }
+      }
+    }, 90000);
+
     let configWritten = false;
+    let rollbackEntry = null;
+    let activeId = null;
+    let isUpdate = false;
     try {
-      const patch = { provider: {} };
-      patch.provider[id] = {
+      // Upsert: same endpoint already added? Merge into it instead of
+      // opening a duplicate row (same baseURL, other name/subset).
+      let existingEntry = null;
+      try {
+        if (window.electronAPI && window.electronAPI.config && window.electronAPI.config.get) {
+          const cfg = await window.electronAPI.config.get();
+          const matchId = window.ProviderModal && window.ProviderModal.findEndpointMatch
+            ? window.ProviderModal.findEndpointMatch(cfg && cfg.provider, meta.npm, rawUrl)
+            : null;
+          if (matchId && cfg && cfg.provider && cfg.provider[matchId]) {
+            activeId = matchId;
+            existingEntry = cfg.provider[matchId];
+            isUpdate = true;
+          }
+        }
+      } catch (e) {
+        console.warn('[ProviderAdd] endpoint scan failed, creating', e);
+      }
+      if (!activeId) activeId = generateProviderId(displayNameInput, rawUrl);
+      const id = activeId;
+      const oldModels = (existingEntry && existingEntry.models && typeof existingEntry.models === 'object') ? existingEntry.models : {};
+      // Model ID (optional exact ids) + full probe in ONE pass: exact ids are
+      // guaranteed in, the probe fills the rest. Probe failure is only fatal
+      // when no exact id was given.
+      const idVal = modelId ? modelId.value.trim() : '';
+      const exactIds = idVal ? idVal.split(',').map(function (t) { return t.trim(); }).filter(Boolean) : [];
+      if (idVal && !exactIds.length) {
+        setError(modelId, document.getElementById('paModelIdError'), 'Enter a valid model ID.');
+        throw new Error('Enter a valid model ID.');
+      }
+      setStatus('Fetching models…', '');
+      let probedIds = [];
+      try {
+        if (!window.electronAPI || !window.electronAPI.provider || !window.electronAPI.provider.fetchModels) {
+          throw new Error('Electron API not available');
+        }
+        probedIds = await window.electronAPI.provider.fetchModels(rawUrl, rawKey);
+      } catch (e) {
+        if (!exactIds.length) {
+          throw new Error('Could not fetch models from endpoint: ' + (e && e.message ? e.message : e));
+        }
+        console.warn('[ProviderAdd] probe failed, using exact IDs only', e);
+      }
+      const keptIds = exactIds.concat(probedIds.filter(function (mid) { return !exactIds.includes(mid); }));
+      const models = {};
+      keptIds.forEach(function (mid) { models[mid] = { name: mid }; });
+      // Union on update (never drop the user's existing models).
+      const mergedModels = Object.assign({}, oldModels, models);
+      const newCount = keptIds.filter(function (mid) { return !oldModels[mid]; }).length;
+
+      setStatus(isUpdate ? 'Updating provider…' : 'Saving provider…', '');
+      const entry = {
         npm: meta.npm,
-        name: displayName,
-        options: { baseURL: rawUrl }
+        // Explicit user name wins; otherwise keep the existing display name.
+        name: rawName || (existingEntry && existingEntry.name) || displayNameInput,
+        options: { baseURL: rawUrl },
+        models: mergedModels
       };
-      if (!window.electronAPI || !window.electronAPI.config || !window.electronAPI.config.set) {
+      if (!window.electronAPI || !window.electronAPI.config || !window.electronAPI.config.saveProvider) {
         throw new Error('Electron API not available');
       }
-      await window.electronAPI.config.set(patch);
+      if (isUpdate) rollbackEntry = existingEntry;
+      // Written to opencode.json directly: PATCH /config lands in a file the
+      // server never reloads, so PATCH-added providers stay invisible.
+      await window.electronAPI.config.saveProvider(id, entry);
       configWritten = true;
 
       setStatus('Connecting with API key…', '');
 
-      // A6: only retry on shape hint, otherwise fail fast. Limit to 2 variants.
-      // A8: use baseURL (capital) not baseUrl
-      let authDone = false;
-      let lastErr = null;
-      const variants = [
-        { apiKey: rawKey },
-        { apiKey: rawKey, baseURL: rawUrl }
-      ];
-      for (const creds of variants) {
-        try {
-          await window.electronAPI.provider.connect(id, creds);
-          authDone = true;
-          break;
-        } catch (e) {
-          lastErr = e;
-          const msg = (e && e.message || '').toLowerCase();
-          const isShape = msg.includes('invalid') && (msg.includes('credential') || msg.includes('shape') || msg.includes('api key'));
-          if (!isShape) break; // network/429/timeout -> don't hammer
-        }
-      }
-      if (!authDone) throw lastErr || new Error('Failed to save API key');
+      // OpenCode Auth.Info shape is {type:'api', key} — main normalizes
+      // legacy {apiKey}. baseURL already lives in provider options, so a
+      // single attempt is enough (no credential hammering).
+      await window.electronAPI.provider.connect(id, { apiKey: rawKey });
 
       // A5: atomic local persist
       try {
@@ -307,26 +362,77 @@
       }
 
       setStatus('Provider added — loading models…', 'ok');
-      try {
-        if (window.Providers && window.Providers.loadProviders) await window.Providers.loadProviders();
-      } catch (e) { console.warn('[ProviderAdd] loadProviders after add failed', e); }
+      // PATCH disposes the server instance, so the first list can come back
+      // stale. Poll until the new provider appears (max ~15s) before render.
+      let appeared = false;
+      for (let i = 0; i < 5 && !appeared; i++) {
+        try {
+          if (window.Providers && window.Providers.loadProviders) await window.Providers.loadProviders();
+        } catch (e) { console.warn('[ProviderAdd] loadProviders after add failed', e); }
+        try {
+          const all = (window.App.providers && window.App.providers.all) || [];
+          const found = all.find(function (p) { return p && p.id === id; });
+          if (found && found.models && Object.keys(found.models).length) appeared = true;
+          else if (i < 4) await new Promise(function (r) { setTimeout(r, 3000); });
+        } catch (e) { console.warn('[ProviderAdd] provider poll failed', e); break; }
+      }
       try {
         if (window.Settings && window.Settings.renderProvidersSettings) window.Settings.renderProvidersSettings();
       } catch (e) { console.warn('[ProviderAdd] renderProvidersSettings failed', e); }
 
-      setStatus('✓ Added ' + displayName + ' (' + id + ')', 'ok');
+      if (!appeared) {
+        setStatus('', null);
+        const g2 = document.getElementById('paGeneralError');
+        if (g2) { g2.textContent = 'Added ' + entry.name + ' but it is not listed yet. Reopen RoBo and check Settings → Providers.'; show(g2); }
+        return;
+      }
+
+      // Auto-select the new provider's first model so it's immediately usable.
+      try {
+        const all2 = (window.App.providers && window.App.providers.all) || [];
+        const found2 = all2.find(function (p) { return p && p.id === id; });
+        const firstMid = found2 && found2.models ? Object.keys(found2.models)[0] : null;
+        if (firstMid && window.Providers && window.Providers.selectModelFromBackend) {
+          window.Providers.selectModelFromBackend(id, firstMid);
+        }
+      } catch (e) { console.warn('[ProviderAdd] auto-select failed', e); }
+
+      if (isUpdate) {
+        setStatus('✓ Updated ' + entry.name + ' (' + Object.keys(mergedModels).length + ' models, ' + newCount + ' new)', 'ok');
+      } else {
+        setStatus('✓ Added ' + entry.name + ' (' + keptIds.length + (keptIds.length === 1 ? ' model)' : ' models)'), 'ok');
+      }
       setTimeout(function () { close(); }, 700);
 
     } catch (err) {
       console.error('[ProviderAdd] failed', err);
-      // A3: rollback orphan config if we wrote it but auth failed
-      if (configWritten) {
+      // Rollback: on create remove the file entry, on update restore the old
+      // one; drop auth + local id reservations (no -2/-3 pileup on retry).
+      if (configWritten && activeId) {
         try {
-          const rollback = { provider: {} };
-          rollback.provider[id] = null;
-          await window.electronAPI.config.set(rollback);
+          if (window.electronAPI && window.electronAPI.config && window.electronAPI.config.saveProvider) {
+            await window.electronAPI.config.saveProvider(activeId, isUpdate ? rollbackEntry : null);
+          }
         } catch (rbErr) {
-          console.warn('[ProviderAdd] rollback failed for', id, rbErr);
+          console.warn('[ProviderAdd] config rollback failed for', activeId, rbErr);
+        }
+        try {
+          if (window.electronAPI && window.electronAPI.provider) {
+            await window.electronAPI.provider.delete(activeId).catch(function () {});
+          }
+        } catch (rbErr) {
+          console.warn('[ProviderAdd] auth cleanup failed for', activeId, rbErr);
+        }
+      }
+      if (!isUpdate) {
+        try {
+          if (window.ProviderModal && window.ProviderModal.removeExtraProvider && activeId) window.ProviderModal.removeExtraProvider(activeId);
+          if (window.App.removeConnectedProvider && activeId) window.App.removeConnectedProvider(activeId);
+          if (window.App.forceShowProviders && activeId) {
+            window.App.forceShowProviders = window.App.forceShowProviders.filter(function (x) { return x !== activeId; });
+          }
+        } catch (e) {
+          console.warn('[ProviderAdd] local cleanup failed', e);
         }
       }
       const msg = err && err.message ? err.message : String(err);
@@ -340,6 +446,7 @@
       const g = document.getElementById('paGeneralError');
       if (g) { g.textContent = friendly; show(g); }
     } finally {
+      clearTimeout(watchdog);
       setLoading(false);
     }
   }
@@ -379,7 +486,7 @@
   }
 
   function open() {
-    const { modal, type, name, baseUrl, apiKey } = els();
+    const { modal, type, name, baseUrl, apiKey, modelId } = els();
     if (!modal) return;
     if (isSubmitting) return;
     setTypeValue('openai-compatible');
@@ -388,12 +495,14 @@
     baseUrl.value = '';
     apiKey.value = '';
     apiKey.type = 'password';
+    if (modelId) modelId.value = '';
     const eyeOpen = document.querySelector('#paEye .pa-eye-open');
     const eyeClosed = document.querySelector('#paEye .pa-eye-closed');
     if (eyeOpen) eyeOpen.style.display = '';
     if (eyeClosed) eyeClosed.style.display = 'none';
     setError(baseUrl, document.getElementById('paBaseUrlError'), '');
     setError(apiKey, document.getElementById('paApiKeyError'), '');
+    setError(modelId, document.getElementById('paModelIdError'), '');
     setStatus('', null);
     hide(document.getElementById('paGeneralError'));
     setLoading(false);
@@ -427,7 +536,7 @@
   }
 
   function init() {
-    const { modal, backdrop, close: closeBtn, cancel, submit, eye, name, baseUrl, apiKey, type, typeButton, typeDropdown } = els();
+    const { modal, backdrop, close: closeBtn, cancel, submit, eye, name, baseUrl, apiKey, modelId, type, typeButton, typeDropdown } = els();
     if (!modal) return;
 
     backdrop && backdrop.addEventListener('click', function () { if (isSubmitting) return; closeTypeDropdown(); close(); });
@@ -474,6 +583,11 @@
       const g = document.getElementById('paGeneralError'); hide(g);
       setStatus('', null);
     });
+    modelId && modelId.addEventListener('input', function () {
+      setError(modelId, document.getElementById('paModelIdError'), '');
+      const g = document.getElementById('paGeneralError'); hide(g);
+      setStatus('', null);
+    });
 
     modal.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
@@ -488,7 +602,7 @@
       }
       if (e.key === 'Enter' && !e.shiftKey && !isSubmitting) {
         const active = document.activeElement;
-        if (active && (active.id === 'paName' || active.id === 'paBaseUrl' || active.id === 'paApiKey')) {
+        if (active && (active.id === 'paName' || active.id === 'paBaseUrl' || active.id === 'paApiKey' || active.id === 'paModelId')) {
           e.preventDefault();
           handleSubmit();
         }

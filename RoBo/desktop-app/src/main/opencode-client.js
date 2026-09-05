@@ -161,6 +161,9 @@ class OpenCodeClient {
   patchConfig(patch) {
     return this.request("PATCH", "/config", patch);
   }
+  disposeInstance() {
+    return this.request("POST", "/instance/dispose");
+  }
   listProviders() {
     return this.request("GET", "/provider");
   }

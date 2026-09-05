@@ -13,6 +13,7 @@ async function loadProviders() {
     if (!Array.isArray(providers.all)) providers.all = [];
     if (!Array.isArray(providers.connected)) providers.connected = [];
     window.App.providers = providers;
+    window.App.providersFetchedAt = Date.now();
     populateModelSelector(providers);
   } catch (error) {
     console.error(`[Init] loadProviders FAILED in ${(performance.now() - t0).toFixed(0)}ms:`, error.message);
@@ -127,10 +128,9 @@ function updateSelectorTrigger(providerId, name, meta, variantKey) {
   if (!modelSelector) return;
   modelSelector.innerHTML = '';
   if (providerId && meta && meta.name) {
-    const logo = document.createElement('span');
-    logo.className = 'selector-logo';
-    logo.style.background = meta.color || '#666';
-    logo.textContent = (meta.name || providerId).charAt(0).toUpperCase();
+    const logo = window.ProviderModal && window.ProviderModal.createProviderLogo
+      ? window.ProviderModal.createProviderLogo(providerId, meta, 'selector-logo')
+      : (() => { const s = document.createElement('span'); s.className = 'selector-logo'; s.style.background = meta.color || '#666'; s.textContent = (meta.name || providerId).charAt(0).toUpperCase(); return s; })();
     modelSelector.appendChild(logo);
   }
   const label = document.createElement('span');
@@ -318,11 +318,22 @@ function populateModelSelector(providers) {
     if (!right || !variantListEl || !variantHeaderEl) return;
     currentVariantModel = { provider: provider, model: model, meta: meta };
     right.style.display = 'flex';
-    const logoBg = meta.color || '#666';
-    const initial = (meta.name || provider.id).charAt(0).toUpperCase();
-    variantHeaderEl.innerHTML =
-      '<span class="variant-detail-logo" style="background:' + logoBg + '">' + initial + '</span>' +
-      '<div style="flex:1;min-width:0"><div class="variant-detail-title">' + escapeHtml(model.name || model.id) + '</div><div class="variant-detail-sub">' + Object.keys(model.variants).length + ' variants</div></div>';
+    variantHeaderEl.innerHTML = '';
+    const headerLogo = window.ProviderModal && window.ProviderModal.createProviderLogo
+      ? window.ProviderModal.createProviderLogo(provider.id, meta, 'variant-detail-logo')
+      : (() => { const s = document.createElement('span'); s.className = 'variant-detail-logo'; s.style.background = meta.color || '#666'; s.textContent = (meta.name || provider.id).charAt(0).toUpperCase(); return s; })();
+    variantHeaderEl.appendChild(headerLogo);
+    const headerText = document.createElement('div');
+    headerText.style.cssText = 'flex:1;min-width:0';
+    const titleEl = document.createElement('div');
+    titleEl.className = 'variant-detail-title';
+    titleEl.textContent = model.name || model.id;
+    const subEl = document.createElement('div');
+    subEl.className = 'variant-detail-sub';
+    subEl.textContent = Object.keys(model.variants).length + ' variants';
+    headerText.appendChild(titleEl);
+    headerText.appendChild(subEl);
+    variantHeaderEl.appendChild(headerText);
     variantListEl.innerHTML = '';
     const keys = Object.keys(model.variants);
     let cur = window.App.currentVariant;
@@ -405,10 +416,9 @@ function populateModelSelector(providers) {
     item._meta = meta;
     item._label = label;
 
-    const logo = document.createElement('span');
-    logo.className = 'model-item-logo';
-    logo.style.background = meta.color;
-    logo.textContent = (meta.name || provider.id).charAt(0).toUpperCase();
+    const logo = window.ProviderModal && window.ProviderModal.createProviderLogo
+      ? window.ProviderModal.createProviderLogo(provider.id, meta, 'model-item-logo')
+      : (() => { const s = document.createElement('span'); s.className = 'model-item-logo'; s.style.background = meta.color; s.textContent = (meta.name || provider.id).charAt(0).toUpperCase(); return s; })();
 
     const name = document.createElement('span');
     name.className = 'model-item-name';
@@ -475,7 +485,9 @@ function populateModelSelector(providers) {
   for (const provider of providerList) {
     const models = provider.models ? Object.values(provider.models) : [];
     if (!models.length) continue;
-    const meta = window.ProviderModal.getProviderMeta(provider.id);
+    const meta = window.ProviderModal.displayMeta
+      ? window.ProviderModal.displayMeta(provider)
+      : window.ProviderModal.getProviderMeta(provider.id);
     const groupHeader = document.createElement('div');
     groupHeader.className = 'model-group-header';
     groupHeader.textContent = providerDisplayName(provider.id, provider);
@@ -829,8 +841,148 @@ function populateModelSelector(providers) {
   search.addEventListener('keydown', handlePopupKey);
 }
 
-function selectModelFromBackend(providerId, modelId) {
-  if (!providerId || !modelId) return false;
+/** Drop local id reservations (extra/connected/forceShow) for ids the server
+ *  no longer knows — stale entries force -2/-3 suffixes on re-add. Runs once
+ *  at startup after the first loadProviders. */
+function reconcileLocalProviders() {
+  try {
+    const prov = window.App.providers;
+    const all = (prov && !Array.isArray(prov) && Array.isArray(prov.all)) ? prov.all : [];
+    if (!all.length) return;
+    const known = new Set(all.map(function (p) { return p && p.id; }).filter(Boolean));
+    if (window.ProviderModal && window.ProviderModal.getExtraProviderIds) {
+      window.ProviderModal.getExtraProviderIds().forEach(function (x) {
+        if (!known.has(x)) window.ProviderModal.removeExtraProvider(x);
+      });
+    }
+    try {
+      const raw = localStorage.getItem('robo_connected_providers');
+      const list = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(list)) {
+        const next = list.filter(function (x) { return known.has(x); });
+        if (next.length !== list.length) localStorage.setItem('robo_connected_providers', JSON.stringify(next));
+      }
+    } catch {}
+    if (Array.isArray(window.App.forceShowProviders)) {
+      window.App.forceShowProviders = window.App.forceShowProviders.filter(function (x) { return known.has(x); });
+    }
+  } catch (e) {
+    console.warn('[Providers] reconcile failed', e);
+  }
+}
+
+let _syncRunning = false;
+
+const PROVIDER_SYNC_STALE_MS = 15 * 60 * 1000;
+const PROVIDER_SYNC_FAIL_MS = 60 * 60 * 1000;
+
+function _readSyncState() {
+  try {
+    const raw = localStorage.getItem('robo_provider_sync');
+    const o = raw ? JSON.parse(raw) : null;
+    if (o && typeof o === 'object') return { lastRun: o.lastRun || 0, fails: o.fails || {} };
+  } catch {}
+  return { lastRun: 0, fails: {} };
+}
+
+function _writeSyncState(st) {
+  try {
+    localStorage.setItem('robo_provider_sync', JSON.stringify({ lastRun: st.lastRun || 0, fails: st.fails || {} }));
+  } catch {}
+}
+
+/** Event-driven sync entry: runs only when stale, idle and unblocked.
+ *  Callers: startup, selector open, settings open, window focus. Never
+ *  throws, never blocks, never modals. */
+async function maybeProviderSync(reason) {
+  if (_syncRunning) return 'running';
+  if (window.App.isProcessing) return 'busy';
+  try {
+    const m = document.getElementById('providerAddModal');
+    if (m && !m.classList.contains('hidden')) return 'modal';
+  } catch {}
+  try {
+    const st = _readSyncState();
+    if (Date.now() - (st.lastRun || 0) < PROVIDER_SYNC_STALE_MS) return 'fresh';
+  } catch {}
+  await providerBackgroundSync();
+  return 'ran';
+}
+
+/** Silent background sync: re-probe custom endpoints, union new models.
+ *  Never blocks UI, never modals, defers while generating. Single file
+ *  write + single dispose per run (batch). */
+async function providerBackgroundSync() {
+  if (_syncRunning) return;
+  if (window.App.isProcessing) {
+    console.log('[Providers] sync deferred (generation in progress)');
+    return;
+  }
+  _syncRunning = true;
+  const st = _readSyncState();
+  try {
+    const api = window.electronAPI;
+    if (!api || !api.config || !api.provider) return;
+    const cfg = await api.config.get();
+    const map = (cfg && cfg.provider) || {};
+    const wellKnown = window.ProviderModal && window.ProviderModal.WELL_KNOWN_IDS;
+    const ids = Object.keys(map).filter(function (pid) {
+      if (wellKnown && wellKnown.has(String(pid).toLowerCase())) return false;
+      const pent = map[pid];
+      return pent && pent.options && pent.options.baseURL;
+    });
+    if (!ids.length) return;
+    const batch = {};
+    let totalNew = 0;
+    for (const pid of ids) {
+      if (window.App.isProcessing) {
+        console.log('[Providers] sync aborted (generation started)');
+        return;
+      }
+      if (st.fails[pid] && Date.now() - st.fails[pid] < PROVIDER_SYNC_FAIL_MS) continue;
+      let fresh;
+      try {
+        fresh = await api.provider.fetchModels(map[pid].options.baseURL, null, pid);
+        delete st.fails[pid];
+      } catch (e) {
+        st.fails[pid] = Date.now();
+        console.warn('[Providers] sync probe failed for ' + pid + ': ' + (e && e.message ? e.message : e));
+        continue;
+      }
+      const oldModels = (map[pid].models && typeof map[pid].models === 'object') ? map[pid].models : {};
+      const additions = fresh.filter(function (mid) { return !oldModels[mid]; });
+      if (!additions.length) continue;
+      const merged = Object.assign({}, oldModels);
+      additions.forEach(function (mid) { merged[mid] = { name: mid }; });
+      batch[pid] = Object.assign({}, map[pid], { models: merged });
+      totalNew += additions.length;
+    }
+    const keys = Object.keys(batch);
+    if (!keys.length) {
+      console.log('[Providers] sync: no new models');
+      return;
+    }
+    await api.config.saveProviders(batch);
+    console.log('[Providers] sync: +' + totalNew + ' models across ' + keys.length + ' providers');
+    try { await loadProviders(); } catch (e) { console.warn('[Providers] sync reload failed', e); }
+    try {
+      const prov = document.getElementById('providersContent');
+      if (prov && !prov.classList.contains('hidden') && window.Settings && window.Settings.renderProvidersSettings) {
+        window.Settings.renderProvidersSettings();
+      }
+    } catch {}
+  } catch (e) {
+    console.warn('[Providers] background sync failed', e);
+  } finally {
+    try {
+      st.lastRun = Date.now();
+      _writeSyncState(st);
+    } catch {}
+    _syncRunning = false;
+  }
+}
+
+function selectModelFromBackend(providerId, modelId) {  if (!providerId || !modelId) return false;
   const escId = cssEscape(providerId);
   const escModel = cssEscape(modelId);
   const item = document.querySelector('#modelPopup .popup-item[data-provider="' + escId + '"][data-model="' + escModel + '"]');
@@ -842,7 +994,9 @@ function selectModelFromBackend(providerId, modelId) {
   item.classList.add('selected');
   // If has variants, also expand
   if (item.classList.contains('has-variants')) item.classList.add('expanded');
-  const meta = window.ProviderModal.getProviderMeta(providerId);
+  const meta = (window.ProviderModal.displayMeta && item._provider)
+    ? window.ProviderModal.displayMeta(item._provider)
+    : window.ProviderModal.getProviderMeta(providerId);
   const nameEl = item.querySelector('.model-item-name');
   const name = nameEl ? nameEl.textContent : modelId;
   // Try to get variant
@@ -860,7 +1014,7 @@ function selectModelFromBackend(providerId, modelId) {
   return true;
 }
 
-window.Providers = { loadProviders, loadAgents, selectModelFromBackend };
+window.Providers = { loadProviders, loadAgents, selectModelFromBackend, reconcileLocalProviders, maybeProviderSync };
 window.App.getConnectedProviderIds = getConnectedProviderIds;
 window.App.addConnectedProvider = addConnectedProvider;
 window.App.removeConnectedProvider = removeConnectedProvider;

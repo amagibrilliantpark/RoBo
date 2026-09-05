@@ -73,6 +73,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
   config: {
     get: () => ipcRenderer.invoke("config:get"),
     set: (patch) => ipcRenderer.invoke("config:set", patch),
+    saveProvider: (providerId, entry) =>
+      ipcRenderer.invoke("config:save-provider", providerId, entry),
+    saveProviders: (entries) =>
+      ipcRenderer.invoke("config:save-providers", entries),
   },
 
   provider: {
@@ -91,6 +95,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
       ipcRenderer.invoke("provider:oauth-callback", providerId, method, code),
     delete: (providerId) =>
       ipcRenderer.invoke("provider:delete", providerId),
+    fetchModels: (baseURL, apiKey, providerId) =>
+      ipcRenderer.invoke("provider:fetch-models", baseURL, apiKey, providerId),
+    mergeDupes: () =>
+      ipcRenderer.invoke("provider:merge-dupes"),
   },
 
   agent: {

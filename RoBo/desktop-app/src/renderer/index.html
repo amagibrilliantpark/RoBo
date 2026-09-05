@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <meta
             http-equiv="Content-Security-Policy"
-            content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self';"
+            content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' https: data:;"
         />
         <title>RoBo</title>
         <link rel="stylesheet" href="css/fonts.css" />
@@ -1190,6 +1190,12 @@
                             </button>
                         </div>
                         <div class="pa-error-text" id="paApiKeyError"></div>
+                    </div>
+
+                    <div class="pa-field">
+                        <label class="pa-label" for="paModelId">Model ID <span>optional</span></label>
+                        <input class="pa-input mono" id="paModelId" type="text" placeholder="e.g. openai/gpt-4o-mini — empty = fetch all" autocomplete="off" spellcheck="false" />
+                        <div class="pa-error-text" id="paModelIdError"></div>
                     </div>
 
                     <div class="pa-status" id="paStatus" style="display:none"><span class="pa-dot"></span><span class="pa-status-text"></span></div>

@@ -38,6 +38,28 @@ document.addEventListener('DOMContentLoaded', () => {
 
     await window.Sessions.loadSessions();
     await window.Providers.loadProviders();
+    // Startup hygiene: merge same-endpoint dupes (main, key-safe), reload if
+    // anything changed, then drop stale local id reservations.
+    try {
+      if (window.electronAPI && window.electronAPI.provider && window.electronAPI.provider.mergeDupes) {
+        const rep = await window.electronAPI.provider.mergeDupes();
+        if (rep && (((rep.merged || []).length) || ((rep.skipped || []).length))) {
+          console.log('[Providers] merge-dupes:', JSON.stringify(rep));
+          try { await window.Providers.loadProviders(); } catch {}
+        }
+      }
+    } catch (e) {
+      console.warn('[Providers] merge-dupes failed', e);
+    }
+    try {
+      if (window.Providers.reconcileLocalProviders) window.Providers.reconcileLocalProviders();
+    } catch {}
+    // First sync once boot settles (staleness-gated, idle-only, silent).
+    setTimeout(function () {
+      try {
+        if (window.Providers.maybeProviderSync) window.Providers.maybeProviderSync('startup');
+      } catch {}
+    }, 10000);
     await window.Providers.loadAgents();
 
     // Restore saved agent
@@ -302,11 +324,32 @@ document.addEventListener('DOMContentLoaded', () => {
         searchInput.dispatchEvent(new Event('input'));
         setTimeout(() => searchInput.focus(), 0);
       }
+      // Background refresh if the list is stale — backend has no provider
+      // SSE event, so an old open would show a stale list otherwise.
+      // Custom model sync rides along when globally stale (silent).
+      try {
+        const age = Date.now() - (window.App.providersFetchedAt || 0);
+        if (age > 30000 && window.Providers && window.Providers.loadProviders) {
+          window.Providers.loadProviders().then(function () {
+            if (!modelPopup.classList.contains('active')) return;
+            const s = modelPopup.querySelector('#modelSearch');
+            if (s && !s.value) setTimeout(function () { try { s.focus(); } catch {} }, 0);
+          }).catch(function () {});
+        }
+        if (window.Providers.maybeProviderSync) window.Providers.maybeProviderSync('selector');
+      } catch {}
     }
   });
 
   // ── Close popups on outside click ──
   document.addEventListener('click', () => closeAllPopups());
+
+  // User intent signals: refresh provider data when it matters, not on a timer.
+  window.addEventListener('focus', () => {
+    try {
+      if (window.Providers.maybeProviderSync) window.Providers.maybeProviderSync('focus');
+    } catch {}
+  });
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') closeAllPopups();

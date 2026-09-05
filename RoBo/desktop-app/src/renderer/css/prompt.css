@@ -513,6 +513,17 @@ body[data-theme="dark"] .variant-detail-foot { background: var(--bg-modal); }
   display: flex; align-items: center; justify-content: center;
   font-family: 'Inter', sans-serif; font-size: 9px; font-weight: 700;
   color: #fff; text-transform: uppercase;
+  overflow: hidden;
+}
+/* Lobe CDN logos: white chip + contained SVG (mono currentColor => black on white) */
+.model-item-logo.has-icon, .selector-logo.has-icon, .variant-detail-logo.has-icon {
+  background: #fff !important;
+  border: 1px solid var(--border-color-soft);
+  padding: 2px;
+}
+.model-item-logo.has-icon img, .selector-logo.has-icon img, .variant-detail-logo.has-icon img {
+  width: 100%; height: 100%; object-fit: contain; display: block;
+  flex-shrink: 0;
 }
 .selector-btn { gap: 7px; }
 
