@@ -78,6 +78,8 @@ window.Settings = {
 
     document.querySelectorAll('.settings-section-title').forEach(title => {
       title.addEventListener('click', () => {
+        // Already here — skip the whole rebuild (rapid clicks felt laggy).
+        if (title.classList.contains('active')) return;
         const targetId = title.dataset.target;
         const contentMap = {
           'generalCard': 'generalContent',
@@ -93,11 +95,12 @@ window.Settings = {
           title.classList.add('active');
           if (targetId === 'providersCard') {
             this.renderProvidersSettings();
-            // Background refetch — tab otherwise renders the cached list,
-            // stale after add/remove/restart (no provider SSE event exists).
+            // Background refetch only when stale — otherwise every tab open
+            // fires network + a second full rebuild (rapid-switch jank).
             // Custom model sync rides along when globally stale (silent).
             try {
-              if (window.Providers && window.Providers.loadProviders) {
+              const age = Date.now() - (window.App.providersFetchedAt || 0);
+              if (age > 30000 && window.Providers && window.Providers.loadProviders) {
                 window.Providers.loadProviders().then(() => {
                   try {
                     const prov = document.getElementById('providersContent');
