@@ -14,6 +14,11 @@ async function loadProviders() {
     if (!Array.isArray(providers.connected)) providers.connected = [];
     window.App.providers = providers;
     window.App.providersFetchedAt = Date.now();
+    try {
+      // Reconcile on every successful list (not just startup) so an
+      // in-session delete never leaves ghost id reservations behind.
+      reconcileLocalProviders();
+    } catch {}
     populateModelSelector(providers);
   } catch (error) {
     console.error(`[Init] loadProviders FAILED in ${(performance.now() - t0).toFixed(0)}ms:`, error.message);
@@ -259,18 +264,16 @@ function populateModelSelector(providers) {
     try {
       savedParsed = JSON.parse(savedModel);
       const stillVisible = savedParsed && savedParsed.provider && providerList.some(function (p) { return p.id === savedParsed.provider; });
-      if (!stillVisible && savedParsed) {
-        const isHidden = savedParsed.provider && isProviderHidden(savedParsed.provider);
-        if (isHidden || !connectedIds.includes(savedParsed.provider)) {
-          const isDeleted = !allProviders.some(function (p) { return p.id === savedParsed.provider; });
-          if (isDeleted) {
-            localStorage.removeItem('robo_model');
-            localStorage.removeItem('robo_variant');
-            savedModel = null;
-            savedParsed = null;
-            savedVariant = null;
-          }
-        }
+      // Guard: never wipe the saved pick on an empty/failed list fetch.
+      if (!stillVisible && savedParsed && allProviders.length > 0) {
+        // Hidden, disconnected or deleted: the saved pick is not selectable.
+        // Clear it so storage matches what the UI shows (firstItem) instead
+        // of keeping a stale id that 404s on send after re-enable confusion.
+        localStorage.removeItem('robo_model');
+        localStorage.removeItem('robo_variant');
+        savedModel = null;
+        savedParsed = null;
+        savedVariant = null;
       }
     } catch {
       savedParsed = null;
@@ -591,7 +594,16 @@ function populateModelSelector(providers) {
   }
 
   // Search — filters BOTH model and variant, auto-expands matching variant's model (FINAL spec bullet 3)
+  // Debounced: each keystroke used to trigger a full scan + highlight + panel rebuild.
+  let searchDebounce = null;
   search.addEventListener('input', function () {
+    if (searchDebounce) clearTimeout(searchDebounce);
+    searchDebounce = setTimeout(function () {
+      searchDebounce = null;
+      runModelSearch();
+    }, 130);
+  });
+  function runModelSearch() {
     const qRaw = search.value.trim();
     const q = qRaw.toLowerCase();
     // Reset variant panel highlight state
@@ -700,7 +712,7 @@ function populateModelSelector(providers) {
         hideVariantPanel();
       }
     }
-  });
+  }
 
   // Keyboard — FINAL spec bullet 4: ↑/↓ modelde, → variant'a gir, ← geri, Enter seç
   function handlePopupKey(e) {
@@ -901,6 +913,16 @@ async function maybeProviderSync(reason) {
     const m = document.getElementById('providerAddModal');
     if (m && !m.classList.contains('hidden')) return 'modal';
   } catch {}
+  // Don't fire server calls when the instance isn't up (startup/shutdown /
+  // restart windows) — otherwise every trigger logs a noisy "not running".
+  try {
+    const api0 = window.electronAPI;
+    const st0 = api0 && api0.instance && api0.instance.status ? await api0.instance.status() : null;
+    const s = st0 && (st0.status || st0);
+    if (s !== 'running') return 'not-running';
+  } catch {
+    return 'not-running';
+  }
   try {
     const st = _readSyncState();
     if (Date.now() - (st.lastRun || 0) < PROVIDER_SYNC_STALE_MS) return 'fresh';
@@ -972,7 +994,14 @@ async function providerBackgroundSync() {
       }
     } catch {}
   } catch (e) {
-    console.warn('[Providers] background sync failed', e);
+    const msg = e && e.message ? e.message : String(e);
+    if (String(msg).includes('Instance not running')) {
+      // Lost a gate race (e.g. restart mid-run): stay silent and don't stamp,
+      // so the next trigger retries instead of sleeping 15min.
+      st.lastRun = 0;
+    } else {
+      console.warn('[Providers] background sync failed', e);
+    }
   } finally {
     try {
       st.lastRun = Date.now();

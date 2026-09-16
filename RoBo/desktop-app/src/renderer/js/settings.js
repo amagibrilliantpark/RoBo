@@ -269,6 +269,13 @@ window.Settings = {
         const providerId = btn.dataset.provider;
         if (!providerId) return;
 
+        // Optimistic: drop the row instantly, reconcile with server after.
+        // The failure path below re-renders (restoring the row) + alerts.
+        try {
+          const row = btn.closest('tr');
+          if (row) row.remove();
+        } catch {}
+
         // Direct delete, no confirm modal.
         (async () => {
             const id = providerId;

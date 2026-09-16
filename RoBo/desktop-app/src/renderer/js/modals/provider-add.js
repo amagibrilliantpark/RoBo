@@ -349,21 +349,9 @@
       // single attempt is enough (no credential hammering).
       await window.electronAPI.provider.connect(id, { apiKey: rawKey });
 
-      // A5: atomic local persist
-      try {
-        if (window.ProviderModal && window.ProviderModal.addExtraProvider) window.ProviderModal.addExtraProvider(id);
-        if (window.App.addConnectedProvider) window.App.addConnectedProvider(id);
-        if (window.App.setProviderHidden) window.App.setProviderHidden(id, false);
-        if (window.App.forceShowProviders) {
-          if (!window.App.forceShowProviders.includes(id)) window.App.forceShowProviders.push(id);
-        }
-      } catch (e) {
-        console.warn('[ProviderAdd] local persist failed', e);
-      }
-
       setStatus('Provider added — loading models…', 'ok');
-      // PATCH disposes the server instance, so the first list can come back
-      // stale. Poll until the new provider appears (max ~15s) before render.
+      // saveProvider disposes the server instance, so the first list can come
+      // back stale. Poll until the new provider appears (max ~15s).
       let appeared = false;
       for (let i = 0; i < 5 && !appeared; i++) {
         try {
@@ -375,6 +363,19 @@
           if (found && found.models && Object.keys(found.models).length) appeared = true;
           else if (i < 4) await new Promise(function (r) { setTimeout(r, 3000); });
         } catch (e) { console.warn('[ProviderAdd] provider poll failed', e); break; }
+      }
+
+      // A5: local persist AFTER the poll — loadProviders reconciles (prunes)
+      // unknown ids on every run, so persisting earlier would get wiped.
+      try {
+        if (window.ProviderModal && window.ProviderModal.addExtraProvider) window.ProviderModal.addExtraProvider(id);
+        if (window.App.addConnectedProvider) window.App.addConnectedProvider(id);
+        if (window.App.setProviderHidden) window.App.setProviderHidden(id, false);
+        if (window.App.forceShowProviders) {
+          if (!window.App.forceShowProviders.includes(id)) window.App.forceShowProviders.push(id);
+        }
+      } catch (e) {
+        console.warn('[ProviderAdd] local persist failed', e);
       }
       try {
         if (window.Settings && window.Settings.renderProvidersSettings) window.Settings.renderProvidersSettings();

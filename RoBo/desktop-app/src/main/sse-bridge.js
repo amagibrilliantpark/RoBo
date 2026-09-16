@@ -13,14 +13,24 @@ function setupSSEBridge(projectId, port) {
   cleanupSSEBridge(projectId);
   log.info('SSE', 'Connecting to port', port);
 
-  const bridge = { req: null, reconnectTimer: null, destroyed: false };
+  const bridge = { req: null, reconnectTimer: null, destroyed: false, reconnectAttempts: 0 };
   sseBridges.set(projectId, bridge);
+
+  // Exponential backoff with cap: a persistently dead server used to trigger
+  // a fixed 2-3s reconnect loop (log spam + wakeups). Reset on success.
+  function scheduleReconnect(baseMs) {
+    if (bridge.destroyed) return;
+    bridge.reconnectAttempts += 1;
+    const delay = Math.min(baseMs * Math.pow(2, bridge.reconnectAttempts - 1), 30000);
+    bridge.reconnectTimer = setTimeout(connectSSE, delay);
+  }
 
   function connectSSE() {
     if (bridge.destroyed) return;
 
     const req = http.get(`http://127.0.0.1:${port}/event`, (res) => {
       log.info('SSE', 'Connected, status:', res.statusCode);
+      bridge.reconnectAttempts = 0;
       let buffer = '';
       let dataBuffer = '';
 
@@ -74,14 +84,14 @@ function setupSSEBridge(projectId, port) {
       res.on('end', () => {
         if (bridge.destroyed) return;
         log.info('SSE', 'Stream ended');
-        bridge.reconnectTimer = setTimeout(connectSSE, 2000);
+        scheduleReconnect(2000);
       });
     });
 
     req.on('error', (err) => {
       if (bridge.destroyed) return;
       log.error('SSE', 'Connection error:', err.message);
-      bridge.reconnectTimer = setTimeout(connectSSE, 3000);
+      scheduleReconnect(3000);
     });
 
     bridge.req = req;

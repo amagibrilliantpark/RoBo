@@ -183,7 +183,9 @@ function handleSessionIdle(properties) {
             }
           }
           chatArea.appendChild(frag);
-          chatArea.scrollTop = chatArea.scrollHeight;
+          if (chatArea.scrollHeight - chatArea.scrollTop - chatArea.clientHeight < 80) {
+            chatArea.scrollTop = chatArea.scrollHeight;
+          }
         }
       })
       .catch((err) => {
@@ -237,6 +239,27 @@ function handleSessionError(properties) {
   }
 }
 
+/** Refresh right-panel stats + todos after structural changes
+ *  (compaction, revert, message removal). The stats call is
+ *  trailing-throttled inside refreshSessionStats, so bursts collapse. */
+function refreshPanelAfterRestructure(sessionId) {
+  if (!sessionId || window.App.currentSession !== sessionId) return;
+  try {
+    if (window.SSE && typeof window.SSE.refreshSessionStats === "function") {
+      window.SSE.refreshSessionStats();
+    }
+  } catch {}
+  try {
+    window.electronAPI.session.todo(sessionId).then(function (todoResponse) {
+      if (window.App.currentSession !== sessionId) return;
+      const todos = (todoResponse && (todoResponse.value || todoResponse)) || [];
+      if (window.RightPanel && window.RightPanel.updateTodoList) {
+        window.RightPanel.updateTodoList(todos);
+      }
+    }).catch(function () {});
+  } catch {}
+}
+
 /** Handle the real "session.compacted" event fired when compaction finishes.
  *  OpenCode 1.17.18 OpenAPI spec: payload is { sessionID } only. */
 function handleSessionCompacted(properties) {
@@ -258,6 +281,7 @@ function handleSessionCompacted(properties) {
         .then((messages) => {
           if (window.App.currentSession !== sessionToRefresh) return;
           window.Chat.renderMessages(messages);
+          refreshPanelAfterRestructure(sessionToRefresh);
         })
         .catch(() => {});
     }, 100);
@@ -305,6 +329,7 @@ function handleNextCompactionEnded(properties) {
       .then((messages) => {
         if (window.App.currentSession !== sessionToRefresh) return;
         window.Chat.renderMessages(messages);
+        refreshPanelAfterRestructure(sessionToRefresh);
       })
       .catch(() => {});
   }, 100);
@@ -338,6 +363,7 @@ function handleNextRevertEvent(data) {
       .then((messages) => {
         if (window.App.currentSession !== sessionToRefresh) return;
         window.Chat.renderMessages(messages);
+        refreshPanelAfterRestructure(sessionToRefresh);
       })
       .catch(() => {});
   }, 150);
@@ -362,7 +388,24 @@ function handleSessionUpdated(properties) {
   const session = window.App.sessions.find((s) => s.id === sessionId);
   if (session) {
     session.title = title;
-    window.Sessions.renderSessionList();
+    // In-place title patch: a full renderSessionList here would kill open
+    // menus, rename inputs and list scroll on every streamed title chunk.
+    let patched = false;
+    try {
+      const cards = document.querySelectorAll('.session-card[data-id="' + sessionId + '"]');
+      cards.forEach(function (card) {
+        if (card.querySelector('.sc-title-input')) return; // mid-rename: don't clobber
+        const t = card.querySelector('.sc-title');
+        if (t) {
+          t.textContent = title;
+          patched = true;
+        }
+        card.dataset.name = title;
+      });
+    } catch {}
+    if (!patched && window.Sessions.renderSessionList) {
+      window.Sessions.renderSessionList();
+    }
   }
 }
 
@@ -384,6 +427,7 @@ function handleMessageRemoved(properties) {
       if (window.Chat && window.Chat.renderMessages) {
         window.Chat.renderMessages(messages);
       }
+      refreshPanelAfterRestructure(sessionId);
     })
     .catch((err) => {
       console.error("[SSE] message.removed reload failed:", err);

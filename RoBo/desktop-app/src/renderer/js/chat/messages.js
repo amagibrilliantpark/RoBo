@@ -6,6 +6,10 @@ function renderMessages(messages) {
   const container = Utils.$('chatArea');
   const emptyState = Utils.$('emptyState');
 
+  // Respect the reader: only stick to bottom when already near it (live
+  // stream). History reads keep their position across rebuilds.
+  const stick = container.scrollHeight - container.scrollTop - container.clientHeight < 80;
+
   container.querySelectorAll('.message, .thinking-indicator, .error-indicator, .compaction-indicator, .usage-indicator, .streaming-cursor').forEach(m => m.remove());
   Chat.Streaming.resetAccum();
 
@@ -47,7 +51,7 @@ function renderMessages(messages) {
 
   container.appendChild(fragment);
   if (window.Chain && window.Chain.endRebuild) window.Chain.endRebuild();
-  container.scrollTop = container.scrollHeight;
+  if (stick) container.scrollTop = container.scrollHeight;
 }
 
 /** Build a single message bubble element (no DOM insertion / scroll). */
@@ -89,7 +93,9 @@ function appendMessage(role, text, messageId = null) {
 
   const msg = createMessageElement(role, text, messageId);
   container.appendChild(msg);
-  container.scrollTop = container.scrollHeight;
+  if (container.scrollHeight - container.scrollTop - container.clientHeight < 80) {
+    container.scrollTop = container.scrollHeight;
+  }
   return msg;
 }
 

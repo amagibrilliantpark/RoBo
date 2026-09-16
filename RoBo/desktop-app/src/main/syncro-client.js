@@ -15,6 +15,28 @@ class SyncRoClient {
     return new Promise((resolve, reject) => {
       const url = `ws://127.0.0.1:${this.port}`;
       log.info('SYNCRO_CLIENT', `Connecting to SyncRo at ${url}`);
+      let settled = false;
+      // A hung server opens no socket and emits no error — without this the
+      // promise (and with it project:ready) never settles. Same if close
+      // arrives before open.
+      const connectTimer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try { this.ws && this.ws.terminate(); } catch {}
+        reject(new Error(`SyncRo connect timed out (15s): ${url}`));
+      }, 15000);
+      const settleResolve = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(connectTimer);
+        resolve();
+      };
+      const settleReject = (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(connectTimer);
+        reject(err);
+      };
 
       this.ws = new WebSocket(url);
 
@@ -36,7 +58,7 @@ class SyncRoClient {
         };
         this.pingInterval = setInterval(sendAppPong, 15000);
         
-        resolve();
+        settleResolve();
       });
 
       // The server sends a raw WebSocket ping frame; respond with an app-level pong.
@@ -51,7 +73,7 @@ class SyncRoClient {
         this.connected = false;
         if (this.pingInterval) clearInterval(this.pingInterval);
         if (this.reconnectAttempts === 0) {
-          reject(error);
+          settleReject(error);
         }
       });
 
@@ -59,6 +81,7 @@ class SyncRoClient {
         log.warn('SYNCRO_CLIENT', `Connection closed (code: ${code}, reason: ${reason || 'none'})`);
         this.connected = false;
         if (this.pingInterval) clearInterval(this.pingInterval);
+        settleReject(new Error(`SyncRo connection closed before open (code: ${code})`));
       });
 
       this.ws.on('message', (data) => {

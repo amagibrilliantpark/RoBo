@@ -105,7 +105,10 @@ function initSSE() {
         if (isCurrent) handleTodoUpdated(data.properties);
         break;
       case "session.updated":
-        if (isCurrent) handleSessionUpdated(data.properties);
+        // Routed for ALL sessions, not just current: the handler updates the
+        // right panel only when current but always patches the sidebar card,
+        // otherwise background titles stay "New Chat" until revisited.
+        handleSessionUpdated(data.properties);
         break;
       // Note: OpenCode 1.17.18 does NOT emit "session.created" /
       // "session.deleted" as standalone SSE events (per /doc spec). The

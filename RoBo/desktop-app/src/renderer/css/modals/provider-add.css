@@ -46,7 +46,7 @@
   background: var(--accent-color); color: #fff;
   display: flex; align-items: center; justify-content: center; flex-shrink: 0;
 }
-.pa-icon svg { width: 14px; height: 14px; }
+.pa-icon svg { width: 16px; height: 16px; }
 .pa-title {
   font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 700; color: var(--text-primary);
   line-height: 1.2;

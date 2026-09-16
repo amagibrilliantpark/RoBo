@@ -26,14 +26,10 @@
   }
 
   function sweep(root) {
+    // Attribute loop is enough: the setAttribute/property interceptions above
+    // make it impossible for a title to survive, so no full-DOM '*' scan.
     const nodes = root.querySelectorAll ? root.querySelectorAll('[title]') : [];
     for (let i = 0; i < nodes.length; i++) stripTitle(nodes[i]);
-    // Also handle elements where title was set via property but not attribute (rare)
-    const all = root.querySelectorAll ? root.querySelectorAll('*') : [];
-    for (let i = 0; i < all.length; i++) {
-      const el = all[i];
-      if (el.title) stripTitle(el);
-    }
   }
 
   // Intercept setAttribute('title', ...) globally
@@ -112,38 +108,15 @@
     startObs();
   }
 
-  // Also sweep periodically as a safety net for direct property sets that bypass setAttribute
-  setInterval(function () { sweep(document); }, 1500);
-
-  // Hide the stuck "ileri/geri sarma kaydırma çubuğu" fixed tooltip at bottom left (reported)
+  // Periodic safety net (was: 1500ms full sweep + 800ms full-DOM style scan
+  // with getComputedStyle/getBoundingClientRect per element — the biggest
+  // renderer jank source). Interceptions above already block new titles, so
+  // a slow targeted pass is plenty.
   setInterval(function () {
+    try { sweep(document); } catch {}
     try {
-      const all = document.querySelectorAll('*');
-      for (let i = 0; i < all.length; i++) {
-        const el = all[i];
-        const txt = (el.textContent || '').trim();
-        if (txt === 'ileri/geri sarma kaydırma çubuğu' || (txt.length < 80 && txt.includes('kaydırma çubuğu'))) {
-          const st = window.getComputedStyle(el);
-          const rect = el.getBoundingClientRect();
-          const isFixedBottomLeft = st.position === 'fixed' && rect.bottom > window.innerHeight - 100 && rect.left < 120;
-          const isSmallTooltip = rect.width < 300 && rect.height < 40;
-          if (isFixedBottomLeft || isSmallTooltip || el.getAttribute('role') === 'tooltip') {
-            el.style.display = 'none';
-            el.style.pointerEvents = 'none';
-            el.style.opacity = '0';
-            el.remove();
-          }
-        }
-        const at = el.getAttribute && (el.getAttribute('title') || el.getAttribute('aria-label') || el.getAttribute('data-native-title') || '');
-        if (at && at.includes('kaydırma çubuğu')) {
-          try { el.removeAttribute('title'); } catch {}
-          try { el.removeAttribute('aria-label'); } catch {}
-          el.style.display = 'none';
-        }
-      }
-      // Also hide any WebKit scrollbar tooltip pseudo - force hide via style
       const tip = document.querySelector('[role="tooltip"]');
-      if (tip && tip.textContent && tip.textContent.includes('kaydırma')) tip.style.display = 'none';
+      if (tip && tip.textContent && tip.textContent.indexOf('kaydırma') !== -1) tip.style.display = 'none';
     } catch {}
-  }, 800);
+  }, 3000);
 })();

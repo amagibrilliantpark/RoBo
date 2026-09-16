@@ -1,6 +1,16 @@
+const fsp = require('fs/promises');
 const fs = require('fs');
 const path = require('path');
 const log = require('./logger');
+
+async function _exists(p) {
+  try {
+    await fsp.access(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 class SessionManager {
   constructor(projectPath, syncroClient = null) {
@@ -17,19 +27,19 @@ class SessionManager {
     fs.mkdirSync(this.sessionsDir, { recursive: true });
   }
 
-  getActiveSession() {
+  async getActiveSession() {
     try {
-      return fs.readFileSync(this.activeFile, 'utf-8').trim();
+      return (await fsp.readFile(this.activeFile, 'utf-8')).trim();
     } catch {
       return null;
     }
   }
 
-  setActiveSession(sessionId) {
-    fs.writeFileSync(this.activeFile, sessionId, 'utf-8');
+  async setActiveSession(sessionId) {
+    await fsp.writeFile(this.activeFile, sessionId, 'utf-8');
   }
 
-  saveCurrentTo(sessionId) {
+  async saveCurrentTo(sessionId) {
     if (!sessionId) {
       log.warn('SESSION', 'saveCurrentTo called with empty sessionId');
       return;
@@ -37,16 +47,16 @@ class SessionManager {
     const snapshotDir = path.join(this.sessionsDir, sessionId);
     log.info('SESSION', `Saving current state to session: ${sessionId}`);
 
-    if (fs.existsSync(snapshotDir)) {
+    if (await _exists(snapshotDir)) {
       log.info('SESSION', `Snapshot dir exists, removing: ${snapshotDir}`);
-      fs.rmSync(snapshotDir, { recursive: true, force: true });
+      await fsp.rm(snapshotDir, { recursive: true, force: true });
     }
 
-    fs.mkdirSync(snapshotDir, { recursive: true });
+    await fsp.mkdir(snapshotDir, { recursive: true });
 
     // Snapshot src/ directory
-    if (fs.existsSync(this.srcDir)) {
-      fs.cpSync(this.srcDir, path.join(snapshotDir, 'src'), { recursive: true });
+    if (await _exists(this.srcDir)) {
+      await fsp.cp(this.srcDir, path.join(snapshotDir, 'src'), { recursive: true });
       log.info('SESSION', `Saved src/ directory for ${sessionId}`);
     } else {
       log.warn('SESSION', 'src dir missing, skipping src save');
@@ -55,13 +65,13 @@ class SessionManager {
     // Snapshot config files
     for (const file of this.configFiles) {
       const src = path.join(this.projectPath, file);
-      if (fs.existsSync(src)) {
-        fs.copyFileSync(src, path.join(snapshotDir, file));
+      if (await _exists(src)) {
+        await fsp.copyFile(src, path.join(snapshotDir, file));
         log.info('SESSION', `Saved config: ${file}`);
       }
     }
 
-    this.setActiveSession(sessionId);
+    await this.setActiveSession(sessionId);
     log.info('SESSION', `Session save complete: ${sessionId}`);
   }
 
@@ -83,26 +93,27 @@ class SessionManager {
     }
 
     // Restore src/ directory
-    if (fs.existsSync(this.srcDir)) {
+    if (await _exists(this.srcDir)) {
       log.info('SESSION', 'Removing existing src/ directory...');
-      fs.rmSync(this.srcDir, { recursive: true, force: true });
+      await fsp.rm(this.srcDir, { recursive: true, force: true });
     }
 
-    if (fs.existsSync(snapshotDir)) {
+    if (await _exists(snapshotDir)) {
       log.info('SESSION', `Snapshot found at: ${snapshotDir}`);
 
       // Restore src/ from snapshot
       const snapshotSrc = path.join(snapshotDir, 'src');
-      if (fs.existsSync(snapshotSrc)) {
+      if (await _exists(snapshotSrc)) {
         log.info('SESSION', 'Restoring src/ from snapshot...');
-        fs.cpSync(snapshotSrc, this.srcDir, { recursive: true });
+        await fsp.cp(snapshotSrc, this.srcDir, { recursive: true });
         log.info('SESSION', 'src/ restored successfully');
       } else {
         // Legacy snapshot: entire snapshot IS the src (backward compat)
         log.info('SESSION', 'Legacy snapshot format, restoring...');
-        fs.cpSync(snapshotDir, this.srcDir, {
+        const cfgFiles = this.configFiles;
+        await fsp.cp(snapshotDir, this.srcDir, {
           recursive: true,
-          filter: (src) => !this.configFiles.some(f => src.endsWith(f))
+          filter: (src) => !cfgFiles.some(f => src.endsWith(f))
         });
         log.info('SESSION', 'Legacy restore complete');
       }
@@ -110,8 +121,8 @@ class SessionManager {
       // Restore config files
       for (const file of this.configFiles) {
         const snapshotFile = path.join(snapshotDir, file);
-        if (fs.existsSync(snapshotFile)) {
-          fs.copyFileSync(snapshotFile, path.join(this.projectPath, file));
+        if (await _exists(snapshotFile)) {
+          await fsp.copyFile(snapshotFile, path.join(this.projectPath, file));
           log.info('SESSION', `Restored config: ${file}`);
         }
       }
@@ -119,12 +130,12 @@ class SessionManager {
       log.info('SESSION', `Session restore complete: ${sessionId}`);
     } else {
       log.warn('SESSION', `No snapshot found for ${sessionId}, creating empty dirs`);
-      fs.mkdirSync(path.join(this.srcDir, 'server'), { recursive: true });
-      fs.mkdirSync(path.join(this.srcDir, 'client'), { recursive: true });
-      fs.mkdirSync(path.join(this.srcDir, 'shared'), { recursive: true });
+      await fsp.mkdir(path.join(this.srcDir, 'server'), { recursive: true });
+      await fsp.mkdir(path.join(this.srcDir, 'client'), { recursive: true });
+      await fsp.mkdir(path.join(this.srcDir, 'shared'), { recursive: true });
     }
 
-    this.setActiveSession(sessionId);
+    await this.setActiveSession(sessionId);
 
     // Resume SyncRo with full sync after file operations
     if (this.syncroClient && this.syncroClient.isConnected()) {
@@ -136,17 +147,17 @@ class SessionManager {
     }
   }
 
-  deleteSnapshot(sessionId) {
+  async deleteSnapshot(sessionId) {
     const snapshotDir = path.join(this.sessionsDir, sessionId);
-    if (fs.existsSync(snapshotDir)) {
-      fs.rmSync(snapshotDir, { recursive: true, force: true });
+    if (await _exists(snapshotDir)) {
+      await fsp.rm(snapshotDir, { recursive: true, force: true });
       log.info('SESSION', 'Deleted snapshot', sessionId);
     }
   }
 
-  hasSnapshot(sessionId) {
+  async hasSnapshot(sessionId) {
     const snapshotDir = path.join(this.sessionsDir, sessionId);
-    return fs.existsSync(snapshotDir);
+    return await _exists(snapshotDir);
   }
 }
 

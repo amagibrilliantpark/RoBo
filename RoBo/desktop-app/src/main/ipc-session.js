@@ -77,8 +77,8 @@ function registerSessionHandlers(instanceManager, sessionManager, project) {
   // Session file isolation
   ipcMain.handle("session:save-current", async () => {
     try {
-      const id = sessionManager.getActiveSession();
-      if (id) sessionManager.saveCurrentTo(id);
+      const id = await sessionManager.getActiveSession();
+      if (id) await sessionManager.saveCurrentTo(id);
       return { success: true };
     } catch (error) {
       return { success: false, error: error.message };
@@ -96,7 +96,7 @@ function registerSessionHandlers(instanceManager, sessionManager, project) {
 
   ipcMain.handle("session:delete-snapshot", async (event, sessionId) => {
     try {
-      sessionManager.deleteSnapshot(sessionId);
+      await sessionManager.deleteSnapshot(sessionId);
       return { success: true };
     } catch (error) {
       return { success: false, error: error.message };
@@ -104,7 +104,7 @@ function registerSessionHandlers(instanceManager, sessionManager, project) {
   });
 
   ipcMain.handle("session:get-active", async () => {
-    return sessionManager ? sessionManager.getActiveSession() : null;
+    return sessionManager ? await sessionManager.getActiveSession() : null;
   });
 }
 

@@ -45,9 +45,9 @@ async function gracefulShutdown() {
     if (_startupProgressInterval) clearInterval(_startupProgressInterval);
 
     if (sessionManager && project) {
-      const activeId = sessionManager.getActiveSession();
+      const activeId = await sessionManager.getActiveSession();
       if (activeId) {
-        try { sessionManager.saveCurrentTo(activeId); } catch (e) {}
+        try { await sessionManager.saveCurrentTo(activeId); } catch (e) {}
         // Best-effort abort of any in-flight generation so the OpenCode
         // child process can exit cleanly instead of being killed mid-stream.
         try {

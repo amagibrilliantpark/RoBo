@@ -139,6 +139,8 @@ function startRename(card, titleEl, session) {
 function toggleAttach(sessionId) {
   const session = window.App.sessions.find((s) => s.id === sessionId);
   if (session) {
+    const prevAttached = session.attached;
+    const prevMetadata = session.metadata;
     session.attached = !session.attached;
     session.metadata = {
       ...(session.metadata || {}),
@@ -147,7 +149,12 @@ function toggleAttach(sessionId) {
     renderSessionList();
     window.electronAPI.session
       .update(sessionId, { metadata: session.metadata })
-      .catch(() => {});
+      .catch(() => {
+        // Roll back the optimistic UI so a failed pin doesn't silently vanish later.
+        session.attached = prevAttached;
+        session.metadata = prevMetadata;
+        renderSessionList();
+      });
   }
 }
 

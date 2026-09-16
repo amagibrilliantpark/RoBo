@@ -170,13 +170,15 @@ function registerProviderHandlers(instanceManager, sessionManager, project) {
       if (entry === null || entry === undefined) delete json.provider[providerId];
       else json.provider[providerId] = entry;
       await fs.writeFile(_projectConfigFile(project), JSON.stringify(json, null, 2) + "\n", "utf8");
+      // Dispose INSIDE the chain: strict write→dispose ordering, disposes can
+      // never run in parallel and kill each other's fresh instance.
+      log.info("OPENCODE", "Saved provider '" + providerId + "' to opencode.json, disposing instance");
+      try {
+        await client.disposeInstance();
+      } catch (e) {
+        log.warn("OPENCODE", "Instance dispose after provider save failed: " + (e && e.message ? e.message : e));
+      }
     });
-    log.info("OPENCODE", "Saved provider '" + providerId + "' to opencode.json, disposing instance");
-    try {
-      await client.disposeInstance();
-    } catch (e) {
-      log.warn("OPENCODE", "Instance dispose after provider save failed: " + (e && e.message ? e.message : e));
-    }
     return true;
   });
 
@@ -195,13 +197,13 @@ function registerProviderHandlers(instanceManager, sessionManager, project) {
         else json.provider[pid] = pval;
       }
       await fs.writeFile(_projectConfigFile(project), JSON.stringify(json, null, 2) + "\n", "utf8");
+      log.info("OPENCODE", "Saved " + ids.length + " providers to opencode.json, disposing instance");
+      try {
+        await client.disposeInstance();
+      } catch (e) {
+        log.warn("OPENCODE", "Instance dispose after provider batch save failed: " + (e && e.message ? e.message : e));
+      }
     });
-    log.info("OPENCODE", "Saved " + ids.length + " providers to opencode.json, disposing instance");
-    try {
-      await client.disposeInstance();
-    } catch (e) {
-      log.warn("OPENCODE", "Instance dispose after provider batch save failed: " + (e && e.message ? e.message : e));
-    }
     return true;
   });
 

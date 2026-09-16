@@ -6,11 +6,14 @@ class OpenCodeClient {
     this.baseUrl = baseUrl;
   }
 
-  /** Make an HTTP request to the OpenCode API with timeout and error handling. */
-  async request(method, endpoint, body = null) {
+  /** Make an HTTP request to the OpenCode API with timeout and error handling.
+   *  timeoutMs bounds each call — callers with tight loops (health polls)
+   *  pass a short budget so a hung server can't multiply 30s per attempt. */
+  async request(method, endpoint, body = null, timeoutMs = 30000) {
     const url = `${this.baseUrl}${endpoint}`;
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 30000);
+    const budget = (typeof timeoutMs === 'number' && timeoutMs > 0) ? timeoutMs : 30000;
+    const timeout = setTimeout(() => controller.abort(), budget);
     const t0 = Date.now();
 
     try {
@@ -68,7 +71,9 @@ class OpenCodeClient {
   }
 
   health() {
-    return this.request("GET", "/global/health");
+    // Short budget: waitForHealth runs this up to 30x serially, so a hung
+    // server must fail fast per attempt instead of stacking 30s timeouts.
+    return this.request("GET", "/global/health", null, 8000);
   }
   listSessions() {
     return this.request("GET", "/session");
