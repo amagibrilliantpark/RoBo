@@ -22,7 +22,7 @@ const { killProcessesOnPorts, gracefulKill, killProcessTree, killByImageName } =
  *     (NSIS installer, portable zip → resources/opencode.exe)
  *  3. <parent(projectPath)>/opencode.exe         — portable exe next to
  *     the project folder
- *  4. Not found / below v1.17.18                  — auto-download v1.17.18
+  *  4. Not found / other version                  — auto-download v1.18.31
  *     into <projectPath>/opencode.exe
  *
  *  PATH is NOT consulted on purpose: mixing the system-wide `opencode`

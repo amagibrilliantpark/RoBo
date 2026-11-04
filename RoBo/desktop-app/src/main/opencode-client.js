@@ -112,6 +112,12 @@ class OpenCodeClient {
   getSessionMessages(id) {
     return this.request("GET", `/session/${id}/message`);
   }
+  getSessionDiff(id, messageID) {
+    const query = messageID
+      ? `?messageID=${encodeURIComponent(messageID)}`
+      : "";
+    return this.request("GET", `/session/${id}/diff${query}`);
+  }
 
   sendMessage(sessionId, text, model) {
     const body = {

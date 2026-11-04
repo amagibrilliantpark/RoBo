@@ -6,7 +6,7 @@
  * DOM/text helpers. Load order matters — this file MUST come before the
  * other chain modules (see index.html).
  *
- * Design (verified against opencode v1.17.18):
+ * Design (verified against opencode v1.18.31):
  *   - reasoning rows / the thinking placeholder / markers continue the
  *     chain right below the latest chain item (or below the last answer
  *     bubble if it is further down) — the chain never jumps back to the top;
@@ -183,11 +183,17 @@
   // Scroll the chat to the newest chain content at most once per animation
   // frame. Every delta used to force a synchronous layout; with heavy
   // streaming that stalls the UI thread (which would slow down the whole
-  // streamed reply, not just the chain). Also respects the user: once they
-  // scroll up to read, streaming no longer yanks the view back down.
+  // streamed reply, not just the chain). Also respects the user — but
+  // DIRECTION-AWARELY: the old latch treated ANY scroll event sampled more
+  // than 60px above the bottom as "user scrolled up", which (a) fired on
+  // deliberate downward scrolls that ended mid-content after growth, and
+  // (b) poisoned every later insert; tool cards stopped following for the
+  // rest of the turn. Now: only a scroll that moves AWAY from the bottom
+  // latches follow-off, and reading your way back to the tail unlatches.
   var chatAreaRef = null;
   var userScrolledUp = false;
   var scrollRaf = null;
+  var lastTailDistance = 0;
 
   function trackScrollState() {
     if (!chatAreaRef || chatAreaRef.dataset.cotScrollBound) return;
@@ -195,8 +201,19 @@
     chatAreaRef.addEventListener(
       "scroll",
       function () {
-        userScrolledUp =
-          chatAreaRef.scrollHeight - chatAreaRef.scrollTop - chatAreaRef.clientHeight > 60;
+        var d = chatAreaRef.scrollHeight - chatAreaRef.scrollTop - chatAreaRef.clientHeight;
+        if (d <= 60) {
+          // Back at/near the tail — resume following.
+          userScrolledUp = false;
+        } else if (d >= lastTailDistance) {
+          // Moved further from the bottom (upward wheel/drag, or content
+          // grew under a resting cursor) — hand control to the user.
+          userScrolledUp = true;
+        }
+        // d < lastTailDistance while still > 60: a deliberate descent, keep
+        // the current latch (don't yank mid-read; unlatching happens at the
+        // tail).
+        lastTailDistance = d;
       },
       { passive: true },
     );
@@ -209,6 +226,7 @@
     if (userScrolledUp) return;
     if (!window.requestAnimationFrame) {
       chatAreaRef.scrollTop = chatAreaRef.scrollHeight;
+      lastTailDistance = 0;
       return;
     }
     if (scrollRaf) return;
@@ -216,6 +234,7 @@
       scrollRaf = null;
       if (userScrolledUp) return;
       chatAreaRef.scrollTop = chatAreaRef.scrollHeight;
+      lastTailDistance = 0;
     });
   };
 

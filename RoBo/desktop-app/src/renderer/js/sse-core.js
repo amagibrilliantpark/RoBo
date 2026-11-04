@@ -25,7 +25,14 @@ function initSSE() {
     switch (data.type) {
       case "message.part.updated":
         if (isCurrent) handlePartUpdate(data.properties);
-        else if (isChild && props.part) window.Chain.attachChildPart(sid, props.part);
+        else if (isChild && props.part) {
+          window.Chain.attachChildPart(sid, props.part);
+          if (window.Diff && window.Diff.upsertFromToolPart) {
+            try {
+              window.Diff.upsertFromToolPart(props.part, "child");
+            } catch (e) {}
+          }
+        }
         break;
       case "message.part.delta":
         if (isCurrent) handlePartDelta(data.properties);
@@ -58,7 +65,7 @@ function initSSE() {
         handleSessionError(data.properties);
         break;
       case "session.compacted":
-        // OpenCode 1.17.18: payload is just {sessionID} per OpenAPI spec.
+        // OpenCode 1.18.31: payload is just {sessionID} per OpenAPI spec.
         // handleSessionCompacted also clears isCompacting.
         if (isCurrent) handleSessionCompacted(data.properties);
         break;
@@ -110,7 +117,7 @@ function initSSE() {
         // otherwise background titles stay "New Chat" until revisited.
         handleSessionUpdated(data.properties);
         break;
-      // Note: OpenCode 1.17.18 does NOT emit "session.created" /
+      // Note: OpenCode 1.18.31 does NOT emit "session.created" /
       // "session.deleted" as standalone SSE events (per /doc spec). The
       // REST API /session and /session/{id} handle those flows. RoBo
       // used to wire listeners that fired for every event because of

@@ -158,6 +158,9 @@
     var chunk = entry.buf.slice(entry.rendered || 0);
     entry.rendered = entry.buf.length;
     entry.textEl.appendChild(document.createTextNode(chunk));
+    // Thinking grows below the fold — keep the view on the live row
+    // (rAF-throttled + respects a user who scrolled up).
+    CI.scrollToBottom();
   }
 
   /** Show the bouncing thinking placeholder (fills empty stretches). */

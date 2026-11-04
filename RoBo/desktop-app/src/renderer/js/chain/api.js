@@ -4,7 +4,7 @@
  * reasoning.js / tools.js / children.js into the window.Chain surface the
  * rest of the renderer calls.
  *
- * Event sources (all verified against opencode v1.17.18):
+ * Event sources (all verified against opencode v1.18.31):
  *   - message.part.updated  (full part: reasoning start/finalize, tool states)
  *   - message.part.delta    (field "text" deltas; shared by text & reasoning)
  *   - message.part.removed  (part dropped)

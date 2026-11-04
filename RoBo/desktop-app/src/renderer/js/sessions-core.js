@@ -87,6 +87,10 @@ async function selectSession(sessionId) {
     if (window.Chain && typeof window.Chain.reset === "function") {
       window.Chain.reset();
     }
+    // Diff cards are session-scoped too; stale cards must not bleed over.
+    try {
+      if (window.Diff && typeof window.Diff.clear === "function") window.Diff.clear();
+    } catch (e) {}
     window.App.questionPending = false;
     // The abortedByUser flag is per-message; clear it on session switch.
     window.App.abortedByUser = false;
@@ -130,6 +134,13 @@ async function selectSession(sessionId) {
       const messages = await window.electronAPI.session.messages(sessionId);
       if (window.App.currentSession !== sessionId) return;
       window.Chat.renderMessages(messages);
+      // History rebuild: reconstruct the past turns' diff cards from the
+      // authoritative diff endpoint (GET /session/:id/diff?messageID=...).
+      // This survives an app restart because the data comes from the server,
+      // not from a vanished in-memory state.
+      if (window.Diff && window.Diff.rebuild) {
+        try { await window.Diff.rebuild(sessionId, messages); } catch (e) {}
+      }
 
       // Aggregate tokens from assistant messages
       const tokenData = window.RightPanel.aggregateTokensFromMessages(messages);
@@ -184,6 +195,9 @@ async function deleteSession(sessionId) {
       if (window.Chain && typeof window.Chain.reset === "function") {
         window.Chain.reset();
       }
+      try {
+        if (window.Diff && typeof window.Diff.clear === "function") window.Diff.clear();
+      } catch (e) {}
       chatArea.querySelectorAll(".message, .streaming-cursor").forEach((m) => m.remove());
       window.RightPanel.updateSessionName("New Chat");
       window.RightPanel.clearTodoList();

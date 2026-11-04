@@ -22,6 +22,7 @@
         <link rel="stylesheet" href="css/settings.css" />
         <link rel="stylesheet" href="css/modals/provider-add.css" />
         <link rel="stylesheet" href="css/prompt.css" />
+        <link rel="stylesheet" href="css/diff.css" />
     </head>
     <body>
         <svg
@@ -762,6 +763,20 @@
             </aside>
         </div>
 
+        <div class="diff-backdrop" id="diffBackdrop"></div>
+        <aside class="diff-panel" id="diffPanel" aria-hidden="true">
+            <div class="diff-panel-head">
+                <div class="diff-panel-title-row">
+                    <span class="diff-panel-title">Changes</span>
+                    <span class="diff-count-badge" id="diffPanelCount">0 files</span>
+                    <button class="diff-panel-close" id="diffClose"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+                </div>
+                <div class="diff-tabs" id="diffTabs"></div>
+            </div>
+            <div class="diff-file-bar"><span class="diff-file-path" id="diffFilePath"></span><span class="diff-card-sub" id="diffFileStats"></span></div>
+            <div class="diff-code" id="diffCode"></div>
+        </aside>
+
         <script src="js/state.js"></script>
         <script src="js/utils.js"></script>
         <script src="js/chat/messages.js"></script>
@@ -774,6 +789,10 @@
         <script src="js/sse-core.js"></script>
         <script src="js/sse-parts.js"></script>
         <script src="js/sse-sessions.js"></script>
+        <script src="js/diff-adapters.js"></script>
+        <script src="js/diff-merge.js"></script>
+        <script src="js/diff-render.js"></script>
+        <script src="js/diff.js"></script>
         <script src="js/chain/core.js"></script>
         <script src="js/chain/reasoning.js"></script>
         <script src="js/chain/tools.js"></script>

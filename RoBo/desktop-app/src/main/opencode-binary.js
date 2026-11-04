@@ -1,5 +1,5 @@
 /** OpenCode binary management: locating, version-checking and downloading
- *  the pinned v1.17.18 executable. Shared constants here so the resolution
+ *  the pinned v1.18.31 executable. Shared constants here so the resolution
  *  policy (see startOpencode in process-manager.js) and the download path
  *  can never drift apart. */
 const path = require('path');
@@ -12,7 +12,7 @@ const { execAsync } = require('./proc-utils');
 /** The ONLY accepted version. We pin to a single known-good build so every
  *  RoBo install runs the exact same OpenCode (and gets the same event
  *  payload shapes). Any other version gets re-downloaded. */
-const OPENCODE_VERSION = '1.17.18';
+const OPENCODE_VERSION = '1.18.31';
 
 /** Find opencode.exe in the project dir, packaged resources, or the
  *  parent of the project dir. Returns an object with the absolute path
@@ -44,15 +44,15 @@ function findOpencodeExecutable(projectPath) {
   return null;
 }
 
-/** Check if opencode version is EXACTLY v1.17.18.
+/** Check if opencode version is EXACTLY v1.18.31.
  *  We do not accept any other version on purpose:
  *  - Different minor versions can change SSE event payload schemas
  *    (we just verified this against the OpenAPI spec).
  *  - Pinning to a single known-good build eliminates session drift
  *    between RoBo and the bundled OpenCode.
- *  - Any "newer" version found in the wild gets replaced by our
- *    v1.17.18 download — there's no situation where we'd want to
- *    honor a different version. */
+  *  - Any "newer" version found in the wild gets replaced by our
+  *    v1.18.31 download — there's no situation where we'd want to
+  *    honor a different version. */
 async function checkOpencodeVersion(opencodePath) {
   try {
     const result = await execAsync(`"${opencodePath}" -v`, 5000);
@@ -64,8 +64,8 @@ async function checkOpencodeVersion(opencodePath) {
     const version = versionMatch[1];
     log.info('OPENCODE', `Found OpenCode version: ${version}`);
 
-    // STRICT equality — not ">=". A 1.17.19 or 1.18.0 build will fail
-    // this check and trigger a re-download to v1.17.18.
+    // STRICT equality — not ">=". Any other build will fail
+    // this check and trigger a re-download to v1.18.31.
     if (version !== OPENCODE_VERSION) {
       log.warn('OPENCODE', `OpenCode version ${version} does not match required ${OPENCODE_VERSION} (strict pin)`);
       return false;

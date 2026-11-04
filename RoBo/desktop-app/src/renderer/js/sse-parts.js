@@ -54,6 +54,9 @@ function handlePartUpdate(properties) {
       window.Chain.hidePlaceholder();
     }
     window.Chain.upsertTool(part);
+    try {
+      if (window.Diff && window.Diff.upsertFromToolPart) window.Diff.upsertFromToolPart(part, "self");
+    } catch (e) { console.warn("[Diff] tool feed failed", e); }
     if (window.Chain && window.Chain.showPlaceholder) {
       window.Chain.showPlaceholder("Working");
     }
@@ -108,6 +111,26 @@ function handleMessageUpdated(properties) {
   const eventSession = properties.sessionID || properties.id;
   if (eventSession && eventSession !== window.App.currentSession) return;
   const info = properties.info || properties;
+  // Turn lifecycle: the user message carrying its id defines the turn the
+  // following tool-part diffs belong to (opencode prompt_async returns no
+  // id, so this SSE event is the only reliable signal).
+  if (info.role === "user" && info.id) {
+    if (window.Diff && window.Diff.noteUserMessage) {
+      try { window.Diff.noteUserMessage(info.id, info.sessionID); } catch (e) {}
+    }
+  }
+  if (
+    info.summary &&
+    Array.isArray(info.summary.diffs) &&
+    info.summary.diffs.length &&
+    (!info.role || info.role === "user")
+  ) {
+    if (window.Diff && window.Diff.setFromSummaryDiffs) {
+      try {
+        window.Diff.setFromSummaryDiffs(info.summary.diffs, info.id);
+      } catch (e) {}
+    }
+  }
   if (info.time && info.time.completed) {
     // If the user pressed Stop while this message was streaming, surface that
     // in the chat so the empty tail doesn't look like a successful response.

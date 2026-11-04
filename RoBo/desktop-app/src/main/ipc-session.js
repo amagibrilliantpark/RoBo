@@ -74,6 +74,12 @@ function registerSessionHandlers(instanceManager, sessionManager, project) {
     return await client.getSessionMessages(sessionId);
   });
 
+  ipcMain.handle("session:diff", async (event, sessionId, messageID) => {
+    const client = instanceManager.getClient(project.id);
+    if (!client) throw new Error("Instance not running");
+    return await client.getSessionDiff(sessionId, messageID);
+  });
+
   // Session file isolation
   ipcMain.handle("session:save-current", async () => {
     try {

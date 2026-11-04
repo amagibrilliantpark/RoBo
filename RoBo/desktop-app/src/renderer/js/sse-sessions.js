@@ -64,6 +64,18 @@ function handleSessionStatus(properties) {
 function handleSessionIdle(properties) {
   if (isCompacting) return;
 
+  // opencode publishes session.status(idle) AND the dedicated session.idle
+  // in the same tick, one pair per session — child sessions (task tool)
+  // emit their own idles with their own sessionID. The 250ms dedupe used to
+  // run FIRST and wrote lastIdleAt even for a CHILD idle, then swallowed
+  // the main session's real idle arriving in the same window: the message
+  // re-fetch was skipped and Diff.noteIdle() never ran, so that turn's
+  // diff cards stayed hidden until the next idle ("first answers show no
+  // cards" race). The session filter must run BEFORE the dedupe and before
+  // any state write — a child/foreign idle never touches this state.
+  const eventSession = properties && (properties.sessionID || properties.id);
+  if (eventSession && eventSession !== window.App.currentSession) return;
+
   // opencode emits BOTH session.status(idle) and session.idle in the same
   // tick. The second call would re-fetch the whole history and re-run the
   // DOM diff pass again — dedupe anything within a short window.
@@ -71,11 +83,12 @@ function handleSessionIdle(properties) {
   window.App.lastIdleAt = Date.now();
 
   window.App.sessionBusy = false;
-  if (properties && window.App.currentSession) {
-    const eventSession = properties.sessionID || properties.id;
-    if (eventSession && eventSession !== window.App.currentSession) {
-      return;
-    }
+
+  // Release the running turn's held-back diff cards NOW — the turn is over
+  // the moment this session goes idle. It must NOT depend on the status UI
+  // element existing or on the message fetch below succeeding.
+  if (window.Diff && window.Diff.noteIdle) {
+    try { window.Diff.noteIdle(); } catch (e) {}
   }
 
   const statusEl = Utils.$("sidebarStatus");
@@ -98,7 +111,7 @@ function handleSessionIdle(properties) {
   if (sessionToRefresh) {
     window.electronAPI.session
       .messages(sessionToRefresh)
-      .then((messages) => {
+      .then(async (messages) => {
         if (window.App.currentSession !== sessionToRefresh) return;
         const msgList = messages.value || messages;
         // Skip the in-flight streaming bubble (if any) so the API-vs-UI
@@ -107,7 +120,11 @@ function handleSessionIdle(properties) {
           "#chatArea .message:not(.ai-message-streaming)",
         );
 
-        // Update existing user messages with their IDs (they were sent without IDs)
+        // Update existing user messages with their IDs (they were sent without IDs).
+        // This runs BEFORE the diff rebuild on purpose: diff cards anchor on
+        // these ids, so tagging first means the freshly rebuilt cards find
+        // their turn bubble right away instead of being parked at the thread
+        // end for a frame (and looking like they only appear later).
         const uiUserMsgs = Array.from(existingMsgs).filter((m) =>
           m.classList.contains("user-message"),
         );
@@ -163,7 +180,10 @@ function handleSessionIdle(properties) {
             msg.parts && msg.parts.some((p) => p.type === "text" && p.text),
         );
 
-        // Compare text-message count vs UI div count (includes streaming div)
+        // Append any messages the live stream missed BEFORE rebuilding the
+        // diff cards: cards mount at the end of their turn, so appending
+        // afterwards would place a freshly rebuilt card ABOVE the answer
+        // that was just restored.
         if (textMsgList.length > existingMsgs.length) {
           const startIndex = existingMsgs.length;
           const newMsgs = textMsgList.slice(startIndex);
@@ -187,6 +207,12 @@ function handleSessionIdle(properties) {
             chatArea.scrollTop = chatArea.scrollHeight;
           }
         }
+
+        // Authoritative rebuild from the diff endpoint — no longer reads the
+        // fragile info.summary.diffs. Only the turn that just finished is
+        // refreshed (earlier turns are already settled in the live state); a
+        // full rebuild here would re-request every past turn on every idle.
+        await rebuildDiffForSession(sessionToRefresh, msgList, true);
       })
       .catch((err) => {
         console.error(
@@ -237,6 +263,20 @@ function handleSessionError(properties) {
   if (window.Chain && window.Chain.hidePlaceholder) {
     window.Chain.hidePlaceholder();
   }
+
+  // A failed turn still produced file changes before the error — release the
+  // "busy" hold and rebuild cards authoritatively so partial work shows up
+  // instead of leaving the turn's cards stuck hidden.
+  if (window.Diff && window.Diff.noteIdle) {
+    try { window.Diff.noteIdle(); } catch (e) {}
+  }
+  const errSession = window.App.currentSession;
+  if (errSession) {
+    window.electronAPI.session
+      .messages(errSession)
+      .then((messages) => rebuildDiffForSession(errSession, messages, true))
+      .catch(() => {});
+  }
 }
 
 /** Refresh right-panel stats + todos after structural changes
@@ -260,8 +300,26 @@ function refreshPanelAfterRestructure(sessionId) {
   } catch {}
 }
 
+/** Rebuild diff cards for a session from the authoritative diff endpoint.
+ *  Async; safe to call from any session lifecycle flow. No-ops when the
+ *  session is no longer current or Diff.rebuild is unavailable.
+ *
+ *  `lastOnly` refreshes just the newest turn instead of every turn of the
+ *  session — the idle/error flows only ever need the turn that just ran,
+ *  and one request per turn beats one request per message of the session. */
+async function rebuildDiffForSession(sessionId, messages, lastOnly) {
+  if (!sessionId || window.App.currentSession !== sessionId) return;
+  if (window.Diff && typeof window.Diff.rebuild === "function") {
+    try {
+      await window.Diff.rebuild(sessionId, messages, { lastOnly: !!lastOnly });
+    } catch (e) {
+      console.warn("[Diff] rebuild failed:", e);
+    }
+  }
+}
+
 /** Handle the real "session.compacted" event fired when compaction finishes.
- *  OpenCode 1.17.18 OpenAPI spec: payload is { sessionID } only. */
+ *  OpenCode 1.18.31 OpenAPI spec: payload is { sessionID } only. */
 function handleSessionCompacted(properties) {
   const eventSession = properties && (properties.sessionID || properties.id);
   if (eventSession && eventSession !== window.App.currentSession) return;
@@ -278,9 +336,10 @@ function handleSessionCompacted(properties) {
       if (window.App.currentSession !== sessionToRefresh) return;
       window.electronAPI.session
         .messages(sessionToRefresh)
-        .then((messages) => {
+        .then(async (messages) => {
           if (window.App.currentSession !== sessionToRefresh) return;
           window.Chat.renderMessages(messages);
+          await rebuildDiffForSession(sessionToRefresh, messages);
           refreshPanelAfterRestructure(sessionToRefresh);
         })
         .catch(() => {});
@@ -326,9 +385,10 @@ function handleNextCompactionEnded(properties) {
     if (window.App.currentSession !== sessionToRefresh) return;
     window.electronAPI.session
       .messages(sessionToRefresh)
-      .then((messages) => {
+      .then(async (messages) => {
         if (window.App.currentSession !== sessionToRefresh) return;
         window.Chat.renderMessages(messages);
+        await rebuildDiffForSession(sessionToRefresh, messages);
         refreshPanelAfterRestructure(sessionToRefresh);
       })
       .catch(() => {});
@@ -360,9 +420,10 @@ function handleNextRevertEvent(data) {
     if (!sessionToRefresh) return;
     window.electronAPI.session
       .messages(sessionToRefresh)
-      .then((messages) => {
+      .then(async (messages) => {
         if (window.App.currentSession !== sessionToRefresh) return;
         window.Chat.renderMessages(messages);
+        await rebuildDiffForSession(sessionToRefresh, messages);
         refreshPanelAfterRestructure(sessionToRefresh);
       })
       .catch(() => {});
@@ -422,11 +483,12 @@ function handleMessageRemoved(properties) {
   if (!sessionId) return;
   window.electronAPI.session
     .messages(sessionId)
-    .then((messages) => {
+    .then(async (messages) => {
       if (window.App.currentSession !== sessionId) return;
       if (window.Chat && window.Chat.renderMessages) {
         window.Chat.renderMessages(messages);
       }
+      await rebuildDiffForSession(sessionId, messages);
       refreshPanelAfterRestructure(sessionId);
     })
     .catch((err) => {
@@ -438,7 +500,7 @@ function handleMessageRemoved(properties) {
  * A new session was created externally (e.g. via the `opencode` CLI or by
  * the SyncRo plugin). Refresh the sidebar so the new card appears without
  * requiring a manual reload.
- * NOTE: opencode v1.17.18 does NOT emit session.created as a standalone
+ * NOTE: opencode v1.18.31 does NOT emit session.created as a standalone
  * event per its OpenAPI spec — this handler is kept as a safety net.
  */
 function handleSessionCreated(properties) {
@@ -463,7 +525,7 @@ function handleSessionCreated(properties) {
 /**
  * A session was deleted externally. Remove it from the local list and
  * clear the chat if the active session is the one that got removed.
- * NOTE: same as handleSessionCreated — kept as a safety net for v1.17.18.
+ * NOTE: same as handleSessionCreated — kept as a safety net for v1.18.31.
  */
 function handleSessionDeleted(properties) {
   if (!properties) return;
@@ -487,6 +549,9 @@ function handleSessionDeleted(properties) {
       if (window.Chain && typeof window.Chain.reset === "function") {
         window.Chain.reset();
       }
+      try {
+        if (window.Diff && typeof window.Diff.clear === "function") window.Diff.clear();
+      } catch (e) {}
       chatArea
         .querySelectorAll(".message, .streaming-cursor")
         .forEach((m) => m.remove());
@@ -510,6 +575,9 @@ function handleSessionDiff(properties) {
   if (sid && sid !== window.App.currentSession) return;
   // Expose on App for any panel that wants to show it.
   window.App.lastSessionDiff = properties;
+  try {
+    if (window.Diff && window.Diff.setFromSessionDiff) window.Diff.setFromSessionDiff(properties);
+  } catch (e) { console.warn("[Diff] render failed", e); }
 }
 
 /**

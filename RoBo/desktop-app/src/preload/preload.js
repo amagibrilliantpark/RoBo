@@ -36,6 +36,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
       ipcRenderer.invoke("session:revert", sessionId, messageId),
     unrevert: (sessionId) => ipcRenderer.invoke("session:unrevert", sessionId),
     messages: (sessionId) => ipcRenderer.invoke("session:messages", sessionId),
+    diff: (sessionId, messageID) =>
+      ipcRenderer.invoke("session:diff", sessionId, messageID),
     saveCurrent: () => ipcRenderer.invoke("session:save-current"),
     restore: (sessionId) => ipcRenderer.invoke("session:restore", sessionId),
     deleteSnapshot: (sessionId) =>

@@ -229,6 +229,13 @@ document.addEventListener('DOMContentLoaded', () => {
     if (window.Chain && typeof window.Chain.reset === 'function') {
       window.Chain.reset();
     }
+    // Diff cards are session-scoped: drop both the state and the mounted
+    // card blocks before the chat is wiped. The MutationObserver cannot do
+    // this itself because blocks live outside .message, so its "empty chat"
+    // condition never became true while stale cards were still on screen.
+    try {
+      if (window.Diff && typeof window.Diff.clear === 'function') window.Diff.clear();
+    } catch (e) {}
     chatArea.querySelectorAll('.message, .streaming-cursor').forEach(m => m.remove());
     emptyState.classList.add('active');
     window.RightPanel.updateSessionName('New Chat');
