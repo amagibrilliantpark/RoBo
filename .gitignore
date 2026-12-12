@@ -6,6 +6,8 @@ npm-debug.log*
 # OS files
 .DS_Store
 Thumbs.db
+Desktop.ini
+*.lnk
 
 # Environment
 .env
@@ -14,8 +16,8 @@ RoBo/desktop-app/.env
 
 # Roblox
 /RoBo.rbxlx
-/*.rbxlx.lock
-/*.rbxl.lock
+*.rbxlx.lock
+*.rbxl.lock
 sourcemap.json
 
 # Build output
@@ -36,8 +38,9 @@ RoBo/logs/
 # Temp files
 git_diff.txt
 
-# Executables
+# Executables & downloads
 RoBo/opencode.exe
+RoBo/opencode-temp.zip
 
 # Test files
 /test_*

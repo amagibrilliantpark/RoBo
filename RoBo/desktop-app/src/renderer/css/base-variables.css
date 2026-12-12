@@ -41,7 +41,27 @@
   --accent-soft: rgba(78,135,187,0.08);
   --color-success-bg: rgba(46,139,87,0.10);
   --color-danger-bg: rgba(192,57,43,0.10);
+  --color-link: #4e87bb;
+  --shadow-card: rgba(15,25,35,0.10);
   --overlay-bg: rgba(0,0,0,0.30);
+  /* Diff UI: a soft, neutral surface that follows the active theme — pale
+     in light mode, deep slate in dark mode. Hairline dividers and a
+     restrained shadow keep the grouped file list light and elegant. */
+  --diff-group-bg: linear-gradient(180deg, rgba(252,253,255,0.96), rgba(247,250,254,0.92));
+  --diff-group-border: rgba(180,210,240,0.70);
+  --diff-group-shadow: 0 1px 2px rgba(24,40,58,0.03), 0 6px 20px rgba(24,40,58,0.06);
+  --diff-head-bg: linear-gradient(180deg, rgba(78,135,187,0.085), rgba(78,135,187,0.035));
+  --diff-row-divider: rgba(180,210,240,0.62);
+  --diff-row-hover: rgba(78,135,187,0.06);
+  --diff-row-active: rgba(78,135,187,0.11);
+  --diff-text: #16273a;
+  --diff-text-muted: #73879a;
+  --diff-add-color: #2e8b57;
+  --diff-add-bg: rgba(46,139,87,0.10);
+  --diff-del-color: #c0392b;
+  --diff-del-bg: rgba(192,57,43,0.10);
+  --diff-dot: #4e87bb;
+  --diff-dot-halo: rgba(78,135,187,0.13);
   /* ── Variant mock aliases (FINAL-ÖNERİLEN birebir) ── */
   --bg-soft: rgba(78,135,187,0.08);
   --border: rgb(180,210,240);
@@ -98,7 +118,26 @@ body[data-theme="dark"] {
   --accent-soft: rgba(232,98,26,0.08);
   --color-success-bg: rgba(46,204,113,0.12);
   --color-danger-bg: rgba(231,76,60,0.12);
+  --color-link: #7db3e8;
+  --shadow-card: rgba(0,0,0,0.42);
   --overlay-bg: rgba(0,0,0,0.30);
+  /* Diff UI — dark palette: slate surface instead of pure black, orange
+     accent wash on the header/hover, gentle shadow. */
+  --diff-group-bg: linear-gradient(180deg, rgba(25,36,53,0.80), rgba(20,29,43,0.78));
+  --diff-group-border: rgba(58,78,98,0.80);
+  --diff-group-shadow: 0 1px 2px rgba(0,0,0,0.14), 0 6px 20px rgba(0,0,0,0.20);
+  --diff-head-bg: linear-gradient(180deg, rgba(232,98,26,0.10), rgba(232,98,26,0.035));
+  --diff-row-divider: rgba(58,78,98,0.62);
+  --diff-row-hover: rgba(232,98,26,0.08);
+  --diff-row-active: rgba(232,98,26,0.14);
+  --diff-text: #f5f8fb;
+  --diff-text-muted: #8b9cae;
+  --diff-add-color: #34d17b;
+  --diff-add-bg: rgba(52,209,123,0.13);
+  --diff-del-color: #f0736a;
+  --diff-del-bg: rgba(240,115,106,0.13);
+  --diff-dot: #e8621a;
+  --diff-dot-halo: rgba(232,98,26,0.16);
   /* ── Variant mock aliases (dark) ── */
   --bg-soft: rgba(232,98,26,0.08);
   --border: #2a3a4a;

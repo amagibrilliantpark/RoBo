@@ -483,6 +483,7 @@
     const backdrop = document.getElementById("diffBackdrop");
     if (panel) panel.setAttribute("aria-hidden", "true");
     if (backdrop) backdrop.classList.remove("active");
+    DiffRender.applyActiveHighlight(null);
   }
 
   function getDiffs() {
@@ -611,7 +612,12 @@
       if (settled[i] && settled[i].path === activePath) { idx = i; break; }
     }
     if (idx === -1) idx = Math.max(0, settled.length - 1);
-    DiffRender.scheduleRender(settled, idx);
+    // The .active accent marks the file open in the side panel — while the
+    // panel is closed it just makes the newest card look different from its
+    // siblings for no reason, so only highlight when the panel is open.
+    const panelEl = document.getElementById("diffPanel");
+    const panelOpen = panelEl && panelEl.getAttribute("aria-hidden") === "false";
+    DiffRender.scheduleRender(settled, panelOpen ? idx : -1);
     schedulePanelRender();
   }
 

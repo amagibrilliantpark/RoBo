@@ -10,6 +10,23 @@
 
   var BASH_OUTPUT_CAP = 4000;
 
+  /* Tools whose title is a file path get the "link" styling (blue +
+     underline, not clickable) — the write/edit family only; reads, greps
+     and bash stay plain text. */
+  var PATH_TOOLS = { write: 1, edit: 1, multiedit: 1, patch: 1 };
+
+  function setTitleText(entry, text, isPath) {
+    entry.titleEl.textContent = "";
+    if (isPath && text) {
+      var s = document.createElement("span");
+      s.className = "cot-title-path";
+      s.textContent = text;
+      entry.titleEl.appendChild(s);
+    } else {
+      entry.titleEl.textContent = text;
+    }
+  }
+
   function makeToolRow(part) {
     var item = document.createElement("div");
     item.className = "cot-item tool pending";
@@ -46,7 +63,7 @@
     if (status === "running") {
       entry.el.classList.remove("pending");
       entry.el.classList.add("running");
-      entry.titleEl.textContent = state.title || CI.inputSubtitle(part.tool, state.input) || "";
+      setTitleText(entry, state.title || CI.inputSubtitle(part.tool, state.input) || "", PATH_TOOLS[part.tool]);
       CI.setToolHover(entry, part);
       // task tool: the child session ID arrives in the running state's
       // metadata — register it so the child's parts stream nested below.
@@ -288,9 +305,9 @@
 
     var state = part.state || {};
     var fallback = CI.inputSubtitle(part.tool, state.input) || "";
-    entry.titleEl.textContent = ok
-      ? (state.title || fallback)
-      : (state.error || state.title || fallback);
+    setTitleText(entry,
+      ok ? (state.title || fallback) : (state.error || state.title || fallback),
+      ok && PATH_TOOLS[part.tool]);
     CI.setToolHover(entry, part);
 
     registerChild(entry, part);

@@ -130,14 +130,52 @@
   }
 
   /**
-   * Build the lean per-turn block: a tight list of file rows, plus a
-   * "+N more" row when the turn touched more than MAX_VISIBLE files. It is
-   * deliberately NOT a panel — no outer box, no nested container: just rows
-   * that grow downward when expanded.
+   * Build the per-turn group: a header row ("N files changed" + totals +
+   * fold chevron) over a tight list of file rows, plus a "+N more" row when
+   * the turn touched more than MAX_VISIBLE files. One file renders the same
+   * shell as many — no special single-card shape.
    */
   function buildTurnBlock(list, activePath) {
     const block = document.createElement("div");
     block.className = BLOCK_CLASS;
+
+    // Group header: "N files changed · +X −Y" with a fold chevron. The whole
+    // turn's files live in ONE container — a single file renders the same
+    // shell as a dozen, so one-card turns never look like a stray chip.
+    const head = document.createElement("button");
+    head.type = "button";
+    head.className = "diff-changes-head";
+
+    const title = document.createElement("span");
+    title.className = "diff-changes-title";
+    title.textContent =
+      list.length + " file" + (list.length === 1 ? "" : "s") + " changed";
+    head.appendChild(title);
+
+    let totalAdd = 0;
+    let totalDel = 0;
+    for (let i = 0; i < list.length; i++) {
+      totalAdd += list[i].additions || 0;
+      totalDel += list[i].deletions || 0;
+    }
+    if (totalAdd || totalDel) {
+      const stats = document.createElement("span");
+      stats.className = "diff-changes-stats";
+      if (totalAdd) stats.appendChild(makeBadge("+", totalAdd, "add"));
+      if (totalDel) stats.appendChild(makeBadge("-", totalDel, "del"));
+      head.appendChild(stats);
+    }
+
+    const chev = document.createElement("span");
+    chev.className = "diff-changes-chev";
+    head.appendChild(chev);
+
+    head.addEventListener("click", function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      block.classList.toggle("folded");
+    });
+    block.appendChild(head);
 
     const listEl = document.createElement("div");
     listEl.className = LIST_CLASS;

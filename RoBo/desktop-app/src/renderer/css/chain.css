@@ -64,6 +64,14 @@
   min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
+/* File-path titles on write/edit tools: blue + underlined as a visual
+   marker — deliberately NOT a link, no pointer/hover affordance. */
+.chat-area .cot-title-path {
+  color: var(--color-link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .chat-area .cot-toggle {
   width: 20px; height: 20px; border: none; background: transparent;
   color: var(--text-muted); display: flex; align-items: center; justify-content: center;
